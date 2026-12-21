@@ -1,0 +1,14 @@
+All assets in this subdirectory either custom-made or derived from CC0/public domain works.
+
+Thanks to:
+
+https://opengameart.org/users/melle
+Artwork by Melissa Krautheim
+
+https://bakudas.itch.io/generic-rpg-pack
+Artwork by Bakudas and Gabe Fern
+Version ALPHA release v0.4
+
+https://www.glitchthegame.com/public-domain-game-art/
+
+stainsworthink.com for helping edit tilemaps

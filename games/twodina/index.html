@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Twodina</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1c1a17; overflow: hidden; }
+    #wrap { position: fixed; inset: 0; }
+    #twodina { display: block; width: 100%; height: 100%; outline: none; }
+    /* Touch layer (touch.js): each player's stick and Accept button. On when the device is
+       touch-first or ?touch=1 (lib/deviceInput.js). */
+    #touch { position: fixed; inset: 0; touch-action: none; pointer-events: none; }
+    #touch.on { pointer-events: auto; }
+    #touch .accept { position: absolute; left: 0; top: 0; width: 68px; height: 68px; box-sizing: border-box;
+      border-radius: 50%; display: none; align-items: center; justify-content: center; z-index: 3;
+      font: 700 26px system-ui, sans-serif; color: #fff; opacity: 0.34;
+      background: color-mix(in srgb, var(--player, #b4e8ff) 45%, transparent);
+      border: 2px solid var(--player, #b4e8ff); user-select: none; -webkit-user-select: none; }
+    #touch.on .accept:not([hidden]) { display: flex; }
+    #touch .accept.down { opacity: 0.9; }
+    #status { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      color: #e8dcc8; font: 16px/1.4 system-ui, sans-serif; text-align: center; }
+    #status.err { color: #ff9a8a; }
+    /* Title menu (2021 menu.rs): pick 1 or 2 players. Skipped when the URL already says. */
+    #menu { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 18px; background: #1c1a17; color: #e8dcc8;
+      font: 18px system-ui, sans-serif; }
+    #menu h1 { font-size: 40px; margin: 0 0 12px; letter-spacing: 1px; }
+    #menu button { width: 220px; padding: 14px; font: inherit; font-size: 22px; color: #1c1a17;
+      background: #d9c08c; border: 0; border-radius: 6px; cursor: pointer; }
+    #menu button:focus-visible, #menu button:hover { background: #f0dcae; outline: 3px solid #fff3; }
+    #menu small { opacity: 0.6; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="wrap"><canvas id="twodina" tabindex="0"></canvas></div>
+  <div id="touch"></div>
+  <div id="status" hidden>Loading Twodina…</div>
+  <div id="menu" hidden>
+    <h1>Twodina</h1>
+    <button data-continue hidden>Continue</button>
+    <button data-players="1">1 Player</button>
+    <button data-players="2">2 Players</button>
+    <small>Keys 1 / 2 · WASD + Space · arrows + Enter</small>
+  </div>
+  <script>
+    // Browsers keep a page's AudioContext suspended until a user gesture resumes it, and Bevy's
+    // audio (cpal) creates its context at start-up and never resumes it: the clips played into
+    // silence. Collect every context made and resume them on the first key, click or touch.
+    (() => {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const made = [];
+      const Wrapped = function (...args) { const c = new Ctx(...args); made.push(c); return c; };
+      Wrapped.prototype = Ctx.prototype;
+      window.AudioContext = Wrapped;
+      const resume = () => made.forEach((c) => c.state !== "running" && c.resume().catch(() => {}));
+      for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, resume, { capture: true });
+      window.twodinaAudio = made; // for test/smoke.mjs
+    })();
+  </script>
+  <script type="module">
+    const status = document.getElementById("status");
+    const canvas = document.getElementById("twodina");
+    const params = new URLSearchParams(location.search);
+    // Links and tests that name a level, player count or save skip the title menu.
+    if (["players", "level", "at", "continue", "camera"].some((k) => params.has(k))) start();
+    else showMenu();
+
+    function showMenu() {
+      const menu = document.getElementById("menu");
+      menu.hidden = false;
+      const pick = (n, camera) => {
+        // The game reads ?players= and ?camera= at startup (platform.rs), so put them in the URL first.
+        params.set("players", n);
+        if (camera) params.set("camera", camera);
+        history.replaceState(null, "", "?" + params);
+        menu.remove();
+        removeEventListener("keydown", onKey);
+        start();
+      };
+      const onKey = (e) => { if (e.key === "1" || e.key === "2") pick(e.key); };
+      addEventListener("keydown", onKey);
+      for (const b of menu.querySelectorAll("button[data-players]")) b.addEventListener("click", () => pick(b.dataset.players, b.dataset.camera));
+      // Continue (a save from platform.rs's SAVE_KEY), with as many players as it has.
+      const resume = menu.querySelector("button[data-continue]");
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem("twodina_save_v1")); } catch { /* no save */ }
+      if (saved?.players && Object.keys(saved.players).length) {
+        resume.hidden = false;
+        resume.addEventListener("click", () => {
+          params.set("continue", "1");
+          pick(String(Math.min(2, Object.keys(saved.players).length)));
+        });
+      }
+      menu.querySelector("button:not([hidden])").focus();
+    }
+
+    // Bevy needs WebGPU or WebGL2 (the game picks the better, `?renderer=webgpu|webgl2` forces
+    // one). Without either, say so instead of failing inside the wasm.
+    function hasGpuApi() {
+      if ("gpu" in navigator) return true;
+      try { return !!document.createElement("canvas").getContext("webgl2"); } catch { return false; }
+    }
+
+    // wgpu takes WebGPU whenever `navigator.gpu` exists, even if the browser then has no adapter
+    // (Chrome on Linux without Vulkan, headless, blocklisted GPUs). Probe first and steer those
+    // to WebGL2, the game reading `?renderer=` (platform.rs).
+    async function chooseRenderer() {
+      if (params.has("renderer") || !navigator.gpu) return;
+      let adapter = null;
+      try { adapter = await navigator.gpu.requestAdapter(); } catch { /* none */ }
+      if (!adapter) {
+        params.set("renderer", "webgl2");
+        history.replaceState(null, "", "?" + params);
+      }
+    }
+
+    async function start() {
+      status.hidden = false;
+      if (!hasGpuApi()) {
+        status.className = "err";
+        status.textContent = "This browser has neither WebGPU nor WebGL2, which Twodina needs to draw. Try turning on hardware acceleration, or another browser.";
+        return;
+      }
+      canvas.focus();
+      await chooseRenderer();
+      try {
+        const game = await import("./dist/twodina.js");
+        // Bevy's run loop never returns normally; init resolves once the app is running.
+        game.default().catch((e) => {
+          // winit throws a control-flow exception on purpose to hand the loop to the browser.
+          if (!String(e).includes("Using exceptions for control flow")) throw e;
+        });
+        status.remove();
+        setUpTouch(game);
+      } catch (e) {
+        status.className = "err";
+        status.textContent = "Couldn't start: " + e.message + ". Build it with npm --workspace twodina run build.";
+        console.error(e);
+      }
+    }
+
+    // Touch controls (touch.js): game_station's DOM joystick (lib/domJoystick.js) and an Accept
+    // button per player. Optional: if the shared lib isn't served next to this page, the game
+    // simply has no touch input.
+    async function setUpTouch(game) {
+      let DomJoystick, touchControlsRequested, touch;
+      try {
+        ({ default: DomJoystick } = await import("./lib/domJoystick.js"));
+        ({ touchControlsRequested } = await import("./lib/deviceInput.js"));
+        touch = await import("./touch.js");
+      } catch { return; }
+      const layer = document.getElementById("touch");
+      if (!touchControlsRequested()) return;
+      layer.classList.add("on");
+      window.twodinaTouch = touch.setUpTouch(game, layer, DomJoystick);
+    }
+  </script>
+</body>
+</html>
