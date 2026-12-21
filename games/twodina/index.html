@@ -8,17 +8,10 @@
     html, body { margin: 0; height: 100%; background: #1c1a17; overflow: hidden; }
     #wrap { position: fixed; inset: 0; }
     #twodina { display: block; width: 100%; height: 100%; outline: none; }
-    /* Touch layer (touch.js): each player's stick and Accept button. On when the device is
+    /* Touch layer (touch.js): each player's stick; a tap is Accept. On when the device is
        touch-first or ?touch=1 (lib/deviceInput.js). */
     #touch { position: fixed; inset: 0; touch-action: none; pointer-events: none; }
     #touch.on { pointer-events: auto; }
-    #touch .accept { position: absolute; left: 0; top: 0; width: 68px; height: 68px; box-sizing: border-box;
-      border-radius: 50%; display: none; align-items: center; justify-content: center; z-index: 3;
-      font: 700 26px system-ui, sans-serif; color: #fff; opacity: 0.34;
-      background: color-mix(in srgb, var(--player, #b4e8ff) 45%, transparent);
-      border: 2px solid var(--player, #b4e8ff); user-select: none; -webkit-user-select: none; }
-    #touch.on .accept:not([hidden]) { display: flex; }
-    #touch .accept.down { opacity: 0.9; }
     #status { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
       color: #e8dcc8; font: 16px/1.4 system-ui, sans-serif; text-align: center; }
     #status.err { color: #ff9a8a; }
@@ -143,8 +136,8 @@
       }
     }
 
-    // Touch controls (touch.js): game_station's DOM joystick (lib/domJoystick.js) and an Accept
-    // button per player. Optional: if the shared lib isn't served next to this page, the game
+    // Touch controls (touch.js): game_station's DOM joystick (lib/domJoystick.js) per player; a
+    // quick tap is Accept. Optional: if the shared lib isn't served next to this page, the game
     // simply has no touch input.
     async function setUpTouch(game) {
       let DomJoystick, touchControlsRequested, touch;
