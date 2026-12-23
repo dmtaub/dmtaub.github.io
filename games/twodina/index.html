@@ -111,11 +111,16 @@
       }
     }
 
+    function showError(text) {
+      status.hidden = false;
+      status.className = "err";
+      status.textContent = text;
+    }
+
     async function start() {
       status.hidden = false;
       if (!hasGpuApi()) {
-        status.className = "err";
-        status.textContent = "This browser has neither WebGPU nor WebGL2, which Twodina needs to draw. Try turning on hardware acceleration, or another browser.";
+        showError("This browser has neither WebGPU nor WebGL2, which Twodina needs to draw. Try turning on hardware acceleration, or another browser.");
         return;
       }
       canvas.focus();
@@ -125,13 +130,18 @@
         // Bevy's run loop never returns normally; init resolves once the app is running.
         game.default().catch((e) => {
           // winit throws a control-flow exception on purpose to hand the loop to the browser.
-          if (!String(e).includes("Using exceptions for control flow")) throw e;
+          if (!String(e).includes("Using exceptions for control flow")) {
+            showError("Couldn't start: " + e.message);
+            throw e;
+          }
         });
-        status.remove();
+        // The status line stays up through the engine's start (opening the assets, compiling
+        // the shaders: seconds on a phone, with a blank canvas) and the game removes it once
+        // its own loading screen has been drawn (game/src/loading.rs).
+        status.textContent = "Starting Twodina…";
         setUpTouch(game);
       } catch (e) {
-        status.className = "err";
-        status.textContent = "Couldn't start: " + e.message + ". Build it with npm --workspace twodina run build.";
+        showError("Couldn't start: " + e.message + ". Build it with npm --workspace twodina run build.");
         console.error(e);
       }
     }
