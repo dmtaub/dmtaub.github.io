@@ -6,11 +6,13 @@
 // `subdivision` per beat), blocks on phrase accents, steps mid-phrase, ducks
 // at phrase ends. Groove sections ("drums") are the same, but a strike needs a
 // hit of the generated drum part on its slot and takes its tick and sound:
-// kicks and snares are favoured over hats, snares lean to hooks, toms to uppercuts. Onset sections ("song", "loop:<i>"): drum onsets map to
-// gestures (kick -> straights alternating hands, snare -> hooks or crosses,
-// toms -> uppercuts, crash -> blocks; hats and rides fill the gaps with
-// straights), thinned per difficulty and placed on the onset's own tick, so
-// a hit lands on the sound even when the player was off the grid.
+// kicks and snares are favoured over hats. Onset sections ("song", "loop:<i>"):
+// drum onsets map to strikes (crash -> blocks; hats and rides fill the gaps),
+// thinned per difficulty and placed on the onset's own tick, so a hit lands on
+// the sound even when the player was off the grid.
+// Every section is cut into stretches (planStretches): each sticks to one main
+// strike and one extra (a block, steps or ducks), with an uppercut closing a
+// phrase now and then, so the player always knows what they are doing.
 // The opening eases in (EASE_STAGES): sparse, evenly spaced straights, then the
 // section's own pattern.
 // Rest sections follow `rest_behavior`. Then the ergonomic rules filter it all.
@@ -22,11 +24,18 @@ import { rng } from './rng.js';
 // Per difficulty [easy, normal, hard] base rates; mix weights multiply them.
 const RATE = {
   restStep: [0.6, 0.5, 0.3], restStrike: [0.5, 0.6, 0.7],
-  blockPhrase: [0.45, 0.6, 0.7], blockMid: [0.15, 0.25, 0.3],
-  stepMid: [0.35, 0.3, 0.25], duck: [0.2, 0.3, 0.35],
-  hook: [0.06, 0.22, 0.28], uppercut: [0.04, 0.16, 0.22],
-  snareHook: [0.1, 0.45, 0.6], tomUppercut: [0.3, 1, 1],
+  stepMid: [0.35, 0.3, 0.25],               // while easing in
+  // per phrase of a stretch that has the extra
+  block: [0.75, 0.95, 1], blockMid: [0.25, 0.4, 0.5],
+  step: [0.95, 0.9, 0.75], duck: [0.6, 0.9, 0.95],
 };
+// Share of hook stretches next to straight ones, at equal mix weights.
+const HOOK_SHARE = [0.1, 0.5, 0.5];
+// Per level (project meta.level): bars per stretch, and how many of its 4-bar
+// phrases go by for each one closed with an uppercut (always 2 on easy).
+const STRETCH_BARS = [8, 8, 4];
+const CLOSE_EVERY = [2, 1, 1];
+const PHRASE_BARS = 4;
 // Opening stages per difficulty: one strike every `bars` bars, or `hits` per
 // bar. Each lasts a third of the ease-in; the last third is ungated.
 const EASE_STAGES = [
@@ -90,6 +99,68 @@ export function easeIn(project, arr, wp, di) {
     const beat2 = stage.hits > 1 && bpb >= 4 ? Math.floor(bpb / 2) * ppq : 0;
     return { index, on: b % stage.bars === 0 && (inBar === 0 || inBar === beat2) };
   };
+}
+
+/**
+ * What each bar of a section is about: bar -> {main, block, step, duck, close}.
+ * `main` is the base (left-hand) code of every strike, null when none is
+ * allowed; at most one of `block` (its code, or null), `step` and `duck` is
+ * set; `close` marks phrases that end on an uppercut. `turn` carries the hook
+ * share from section to section, so stretches keep alternating.
+ */
+function planStretches(s, sp, codes, di, level, r, turn) {
+  const has = (base) => codes.has(base) || codes.has(base + 1);
+  const wS = has(G.STRAIGHT_L) ? sp.mix.straight ?? 1 : 0;
+  const wH = has(G.HOOK_L) ? sp.mix.hook ?? 1 : 0;
+  const wU = has(G.UPPERCUT_L) ? sp.mix.uppercut ?? 1 : 0;
+  const share = wS + wH > 0 ? (HOOK_SHARE[di] * wH) / (HOOK_SHARE[di] * wH + (1 - HOOK_SHARE[di]) * wS) : 0;
+  const blocks = [...codes].filter(isBlock).sort((a, b) => a - b);
+  const extras = [];
+  if (blocks.length) extras.push('block');
+  if (GROUPS.step.some((c) => codes.has(c))) extras.push('step');
+  if (codes.has(G.DUCK)) extras.push('duck');
+  const li = Math.min(level, STRETCH_BARS.length) - 1;
+  const len = sp.stretch_bars ?? STRETCH_BARS[li];
+  const first = extras.length ? r.int(extras.length) : 0;
+  const plan = [];
+  let cur = null;
+  for (let b = 0; b < s.bars; b++) {
+    if (b % len === 0) {
+      let main = wS > 0 ? G.STRAIGHT_L : wH > 0 ? G.HOOK_L : wU > 0 ? G.UPPERCUT_L : null;
+      if (wS > 0 && wH > 0) {
+        turn.hook += share;
+        if (turn.hook >= 1 - 1e-9) { turn.hook -= 1; main = G.HOOK_L; }
+      }
+      const extra = extras[(first + b / len) % extras.length];
+      cur = { main, block: extra === 'block' ? r.choice(blocks) : null, step: extra === 'step', duck: extra === 'duck' };
+    }
+    const phrase = Math.floor(b / PHRASE_BARS);
+    const close = wU > 0 && cur.main !== G.UPPERCUT_L && (phrase + 1) % (di === 0 ? 2 : CLOSE_EVERY[li]) === 0;
+    plan.push({ ...cur, close });
+  }
+  return plan;
+}
+
+/**
+ * End the phrases marked `close` on an uppercut: the last strike of the last
+ * bar up to beat 4, which the ergonomic rules keep even before a block.
+ */
+function closePhrases(out, from, plan, codes, start, ppq, bpb, resound) {
+  const bar = ppq * bpb;
+  const last = new Map();
+  for (let i = from; i < out.length; i++) {
+    const e = out[i];
+    const b = Math.floor((e.tick - start) / bar);
+    if (!isStrike(e.gesture) || e.eased || b % PHRASE_BARS !== PHRASE_BARS - 1 || !plan[b]?.close) continue;
+    if (e.tick - start - b * bar > (bpb - 1) * ppq) continue;
+    if (out.some((x) => x.tick === e.tick && !isStrike(x.gesture))) continue;
+    if (!(last.get(b)?.tick > e.tick)) last.set(b, e);
+  }
+  for (const e of last.values()) {
+    const g = G.UPPERCUT_L + (e.gesture & 1);
+    e.gesture = codes.has(g) ? g : g ^ 1;
+    if (resound) e.sound = defaultSound(e.gesture, e.tick, ppq, bpb);
+  }
 }
 
 /** Codes a section may use on a difficulty: allow ∩ mix > 0 ∩ palette. */
@@ -198,9 +269,11 @@ function candidates(project, arr, difficulty, wp) {
   const out = [];
   const st = { hand: 1, lane: 0 };
   const ease = easeIn(project, arr, wp, di);
+  const level = project.meta?.level || 1;
+  const turn = { hook: 0 };
   const cand = (tick, gesture, sound, vel, priority, dur) => out.push({
     tick: Math.round(tick), gesture, sound, vel: Math.max(1, Math.min(127, Math.round(vel))),
-    dur: dur || defaultLength(gesture, ppq), priority, locked: false,
+    dur: dur || defaultLength(gesture, ppq), priority, locked: false, eased: !!ease(tick),
   });
   project.sections.forEach((s, si) => {
     const sp = sectionParams(project, si);
@@ -209,7 +282,8 @@ function candidates(project, arr, difficulty, wp) {
     const dn = clamp01((sp.density ?? s.intensity ?? 0.5) * (dp.density_scale ?? 1) * curveScale(wp.curve, arr, si));
     const codes = allowedCodes(sp, dp);
     const has = (grp) => GROUPS[grp].some((c) => codes.has(c));
-    const blocks = [...codes].filter(isBlock).sort((a, b) => a - b);
+    const plan = planStretches(s, sp, codes, di, level, rng(project.seed ?? 0, id, 'stretch', difficulty, si), turn);
+    const firstOut = out.length;
     const w = (grp) => (has(grp) ? sp.mix[grp] ?? 1 : 0);
     const pSame = 0.5 * (1 - clamp01(sp.alternation));
     const accent = sp.accent;
@@ -266,25 +340,26 @@ function candidates(project, arr, difficulty, wp) {
         for (let beat = 0; beat < bpb && !onsets; beat++) {
           const tick = t0 + beat * ppq;
           if (!ease(tick).on) continue;
-          const base = has('straight') ? G.STRAIGHT_L : strikeType(r, di, w);
+          const { main } = plan[b];
+          const base = has('straight') ? G.STRAIGHT_L : main;
           const g = base === null ? null : strikeCode(base, pickHand());
           if (g !== null) cand(tick, g, defaultSound(g, Math.round(tick), ppq, bpb), 80, 2);
         }
         continue;
       }
       // grid sections: blocks on phrase accents; all sections: steps mid-phrase, ducks at phrase ends
-      if (!onsets && blocks.length && phrase === 0 && r.random() < RATE.blockPhrase[di] * (0.5 + dn) * w('block')) {
-        const g = r.choice(blocks);
+      const { main, block, step: steps, duck } = plan[b];
+      if (!onsets && block !== null && phrase === 0 && r.random() < RATE.block[di] * w('block')) {
+        const g = block;
         cand(t0, g, defaultSound(g), blockVel(BLOCK_VEL), 5);
       }
-      if (has('step') && phrase === 2 && r.random() < RATE.stepMid[di] * w('step')) {
+      if (steps && phrase === 2 && r.random() < RATE.step[di] * w('step')) {
         const g = step();
         if (g !== undefined) cand(onSound(t0), g, DRUM.TOM_LOW, 88, 4);
-      } else if (!onsets && blocks.length && phrase === 2 && r.random() < RATE.blockMid[di] * (0.5 + dn) * w('block')) {
-        const g = r.choice(blocks);
-        cand(t0, g, defaultSound(g), blockVel(ACCENT_VEL), 5);
+      } else if (!onsets && block !== null && phrase === 2 && r.random() < RATE.blockMid[di] * (0.5 + dn) * w('block')) {
+        cand(t0, block, defaultSound(block), blockVel(ACCENT_VEL), 5);
       }
-      if (has('duck') && phrase === 3 && bpb >= 3 && r.random() < Math.min(0.95, RATE.duck[di] * w('duck'))) {
+      if (duck && phrase === 3 && bpb >= 3 && r.random() < Math.min(0.95, RATE.duck[di] * w('duck'))) {
         cand(onSound(t0 + 2 * ppq), G.DUCK, DRUM.HAT_OPEN, accent === 'none' ? PLAIN_MAX : 96, 4, ppq);
       }
       if (onsets) continue;
@@ -310,36 +385,20 @@ function candidates(project, arr, difficulty, wp) {
         }
         if (r.random() >= Math.min(p, 0.95)) continue;
         const hand = pickHand();
-        let base = strikeType(r, di, w);
-        if (hit?.k === 'snare' && r.random() < RATE.snareHook[di] * w('hook')) base = G.HOOK_L;
-        if (hit?.k === 'tom' && r.random() < RATE.tomUppercut[di] * w('uppercut')) base = G.UPPERCUT_L;
-        if (base === null) continue;
-        const g = strikeCode(base, hand);
+        if (main === null) continue;
+        const g = strikeCode(main, hand);
         if (g === null) continue;
         if (hit) tick = hit.n.tick;
-        const hookAccent = (g === G.HOOK_L || g === G.HOOK_R) && r.random() < 0.4;
         let vel = Math.trunc(80 + 14 * dn);
         if (accent === 'crash') { if (crashSet.has(Math.round(tick))) vel = ACCENT_VEL; }
-        else if (accent !== 'none' && ((slot === 0 && phrase === 0) || hookAccent)) vel = ACCENT_VEL;
+        else if (accent !== 'none' && slot === 0 && phrase === 0) vel = ACCENT_VEL;
         cand(tick, g, hit ? hitSound(hit) : defaultSound(g, Math.round(tick), ppq, bpb), vel, onBeat ? 2 : 1);
       }
     }
-    if (onsets && s.kind !== 'rest') onsetCandidates(onsets, { di, dn, ppq, bpb, r, codes, blocks, w, accent, crashSet, pickHand, strikeCode, cand, tempo: arr.tempo, st, ease });
+    if (onsets && s.kind !== 'rest') onsetCandidates(onsets, { di, dn, ppq, bpb, r, codes, plan, start, accent, crashSet, pickHand, strikeCode, cand, tempo: arr.tempo, st, ease });
+    if (s.kind !== 'rest') closePhrases(out, firstOut, plan, codes, start, ppq, bpb, !onsets && !groove);
   });
   return out;
-}
-
-/** Base (left-hand) strike code, weighted by mix; null when no strike type is allowed. */
-function strikeType(r, di, w) {
-  const pH = RATE.hook[di] * w('hook');
-  const pU = RATE.uppercut[di] * w('uppercut');
-  const pS = (1 - RATE.hook[di] - RATE.uppercut[di]) * w('straight');
-  const total = pH + pU + pS;
-  if (total <= 0) return null;
-  const x = r.random() * total;
-  if (x < pH) return G.HOOK_L;
-  if (x < pH + pU) return G.UPPERCUT_L;
-  return G.STRAIGHT_L;
 }
 
 /** Fraction of a grid step an onset may be off and still snap to it. */
@@ -372,7 +431,8 @@ function gridHits(onsets, grid) {
 const hitSound = ({ k, n }) => (k === 'snare' ? DRUM.SNARE : k === 'tom' ? TOMS[n.note] : k === 'hat' ? HATS[n.note] : DRUM.KICK);
 
 function onsetCandidates(onsets, o) {
-  const { di, dn, ppq, bpb, r, codes, blocks, w, accent, crashSet, pickHand, strikeCode, cand, tempo, st, ease } = o;
+  const { di, dn, ppq, bpb, r, codes, plan, start, accent, crashSet, pickHand, strikeCode, cand, tempo, st, ease } = o;
+  const blocks = [...codes].filter(isBlock).sort((a, b) => a - b);
   const grid = Math.round(ppq * ONSET_GRID[di]);
   const thin = ONSET_THIN_SEC[di] / (0.4 + dn);
   const keepOff = ONSET_KEEP_OFF_MAIN[di] * Math.min(1, dn / 0.6);
@@ -409,6 +469,8 @@ function onsetCandidates(onsets, o) {
   for (const { tick } of chosen) {
     const { k, n } = byTick.get(tick);
     const eased = ease(tick);
+    const bar = Math.max(0, Math.min(plan.length - 1, Math.floor((tick - start) / (ppq * bpb))));
+    const barPlan = plan[bar];
     let vel = Math.max(n.vel, 60);
     const isAccent = k === 'hat' ? false : accent === 'source_velocity' ? n.vel >= 100
       : accent === 'crash' ? crashSet.has(n.tick) || k === 'crash'
@@ -418,24 +480,13 @@ function onsetCandidates(onsets, o) {
     if (eased && codes.has(G.STRAIGHT_L) && codes.has(G.STRAIGHT_R)) {
       g = G.STRAIGHT_L + pickHand(); sound = k === 'snare' ? DRUM.SNARE : HATS[n.note] ?? DRUM.KICK; pr = 2;
     } else if (k === 'crash' && blocks.length) {
-      g = r.choice(blocks); sound = defaultSound(g); vel = accent === 'none' ? PLAIN_MAX : Math.max(vel, ACCENT_VEL); pr = 5;
+      // one block direction per phrase
+      g = barPlan.block ?? blocks[Math.floor(bar / PHRASE_BARS) % blocks.length];
+      sound = defaultSound(g); vel = accent === 'none' ? PLAIN_MAX : Math.max(vel, ACCENT_VEL); pr = 5;
     } else {
       const hand = r.random() > 0.1 ? pickHand() : st.hand;
-      if (k === 'snare') {
-        const hooky = codes.has(G.HOOK_L + hand) && r.random() < Math.min(0.95, RATE.snareHook[di] * w('hook'));
-        g = hooky ? G.HOOK_L + hand : strikeCode(G.STRAIGHT_L, 1);
-        if (!hooky) st.hand = 1;
-        sound = DRUM.SNARE; pr = 3;
-      } else if (k === 'tom') {
-        const up = r.random() < Math.min(1, RATE.tomUppercut[di] * w('uppercut'));
-        g = (up ? strikeCode(G.UPPERCUT_L, hand) : null) ?? strikeCode(G.STRAIGHT_L, hand);
-        sound = TOMS[n.note]; pr = 1;
-      } else if (k === 'hat') {
-        g = strikeCode(G.STRAIGHT_L, hand); sound = HATS[n.note]; pr = 0;
-      } else {
-        g = strikeCode(G.STRAIGHT_L, hand); sound = DRUM.KICK; pr = 2;
-      }
-      if (g === null) g = strikeCode(G.HOOK_L, hand) ?? strikeCode(G.UPPERCUT_L, hand);
+      g = barPlan.main === null ? null : strikeCode(barPlan.main, hand);
+      sound = hitSound({ k, n }); pr = HIT_RANK[k] - 1;
     }
     if (g === null || g === undefined) continue;
     cand(n.tick, g, sound, vel, pr);

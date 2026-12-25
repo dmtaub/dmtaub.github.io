@@ -14,9 +14,9 @@
   "bpm_min": 96,
   "bpm_max": 114,
   "event_counts": {
-    "easy": 392,
-    "normal": 570,
-    "hard": 759
+    "easy": 390,
+    "normal": 587,
+    "hard": 755
   },
   "license": "own",
   "credit": "",

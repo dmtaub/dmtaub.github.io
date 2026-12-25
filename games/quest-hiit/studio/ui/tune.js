@@ -55,6 +55,7 @@ export function createTune(store, el, hooks = {}) {
       spRow("accent", "accent", select(c.ACCENTS, e.accent, (v) => setSP("accent", v))),
       spRow("rest", "rest_behavior", select(c.REST_BEHAVIORS, e.rest_behavior, (v) => setSP("rest_behavior", v))),
       spRow("subdivision", "subdivision", select([[1, "1 (quarters)"], [2, "2 (eighths)"], [4, "4 (16ths)"]], e.subdivision, (v) => setSP("subdivision", Number(v)))),
+      spRow("stretch_bars", "main move lasts", select([[0, "by level"], [4, "4 bars"], [8, "8 bars"], [16, "16 bars"]], e.stretch_bars || 0, (v) => setSP("stretch_bars", Number(v) || null))),
       h("h3", "mix weights"),
       c.groups.map((g) => h("label.field" + (g in mixOwn ? ".over" : ""), h("span.lbl", g),
         slider(e.mix?.[g] ?? 1, (v) => setMix(g, v), { min: 0, max: 3, step: 0.05 }))));

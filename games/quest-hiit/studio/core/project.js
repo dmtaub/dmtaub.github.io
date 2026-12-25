@@ -25,6 +25,7 @@ export const defaults = Object.freeze({
     accent: 'downbeat',
     rest_behavior: 'steps',
     subdivision: 2,               // max grid per beat (1 quarters, 2 eighths, 4 sixteenths)
+    stretch_bars: null,           // bars that stick to one main strike (4 | 8 | 16); null = by level
     palette: null,                // extension: optional gesture names/groups this section may use
   }),
   workout: Object.freeze({
@@ -203,6 +204,7 @@ function checkSectionParams(sp, p, bad) {
   if (sp.accent !== undefined && !ACCENTS.includes(sp.accent)) bad(`${p}.accent`, ACCENTS.join(' | '));
   if (sp.rest_behavior !== undefined && !REST_BEHAVIORS.includes(sp.rest_behavior)) bad(`${p}.rest_behavior`, REST_BEHAVIORS.join(' | '));
   if (sp.subdivision !== undefined && ![1, 2, 4].includes(sp.subdivision)) bad(`${p}.subdivision`, '1 | 2 | 4');
+  if (sp.stretch_bars != null && ![4, 8, 16].includes(sp.stretch_bars)) bad(`${p}.stretch_bars`, '4 | 8 | 16, or null for the level\'s');
   for (const [k, v] of Object.entries(sp.mix || {})) {
     if (!GROUP_NAMES.includes(k)) bad(`${p}.mix.${k}`, 'unknown group');
     else if (!(typeof v === 'number' && v >= 0)) bad(`${p}.mix.${k}`, 'weight >= 0');
