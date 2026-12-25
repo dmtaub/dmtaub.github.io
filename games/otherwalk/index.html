@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      // Geolocation needs a secure context, and the host serves plain http without upgrading.
+      if (location.protocol === 'http:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+        location.replace('https:' + location.href.slice(5));
+      }
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Otherwalk" />
+    <meta name="description" content="Your streets, with another world on top. A walking game played on the real map." />
+    <meta name="theme-color" content="#101820" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <title>Otherwalk</title>
+    <script type="module" crossorigin src="./assets/index-DANoctBU.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Dw_NvEuh.css">
+  </head>
+  <body>
+    <div id="map"></div>
+    <div id="ui"></div>
+  </body>
+</html>
