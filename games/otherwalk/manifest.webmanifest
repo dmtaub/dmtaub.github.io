@@ -1,7 +1,7 @@
 {
   "name": "Otherwalk",
   "short_name": "Otherwalk",
-  "description": "Your streets, with another world on top.",
+  "description": "Your streets in a parallel universe.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
