@@ -1,0 +1,25 @@
+{
+  "id": "iron_tide",
+  "title": "Iron Tide",
+  "artist": "quest-hiit",
+  "level": 3,
+  "source": "generated",
+  "preview_start_sec": 29.328,
+  "difficulties": [
+    "easy",
+    "normal",
+    "hard"
+  ],
+  "length_sec": 402.976,
+  "bpm_min": 120,
+  "bpm_max": 150,
+  "event_counts": {
+    "easy": 509,
+    "normal": 706,
+    "hard": 947
+  },
+  "license": "own",
+  "credit": "",
+  "source_url": "",
+  "drums_in_backing": true
+}

@@ -1,0 +1,25 @@
+{
+  "id": "night_courier",
+  "title": "Night Courier",
+  "artist": "quest-hiit",
+  "level": 1,
+  "source": "generated",
+  "preview_start_sec": 36.942,
+  "difficulties": [
+    "easy",
+    "normal",
+    "hard"
+  ],
+  "length_sec": 594.867,
+  "bpm_min": 98,
+  "bpm_max": 120,
+  "event_counts": {
+    "easy": 533,
+    "normal": 765,
+    "hard": 993
+  },
+  "license": "own",
+  "credit": "",
+  "source_url": "",
+  "drums_in_backing": true
+}

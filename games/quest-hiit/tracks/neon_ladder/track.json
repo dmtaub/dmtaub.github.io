@@ -1,0 +1,24 @@
+{
+  "id": "neon_ladder",
+  "title": "Neon Ladder",
+  "artist": "quest-hiit",
+  "level": 2,
+  "source": "generated",
+  "preview_start_sec": 30.968,
+  "difficulties": [
+    "easy",
+    "normal",
+    "hard"
+  ],
+  "length_sec": 375.969,
+  "bpm_min": 124,
+  "bpm_max": 140,
+  "event_counts": {
+    "easy": 358,
+    "normal": 560,
+    "hard": 782
+  },
+  "license": "own",
+  "credit": "",
+  "source_url": ""
+}
