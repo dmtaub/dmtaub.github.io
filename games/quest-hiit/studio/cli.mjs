@@ -11,6 +11,9 @@
 //   node studio/cli.mjs fetch-grooves [--count 6] [--styles a,b] [--bpm-min 96] [--bpm-max 150] [--list] [--force] [--no-audio]
 //        (CC BY 4.0 drum grooves from Google Magenta's Groove MIDI Dataset -> tracks/gmd_*)
 //
+// QH_NO_AUDIO=1 is --no-audio for build and import; it also reaches them through
+// `npm run dev:quest-hiit` and `build:quest-hiit`.
+//
 // Common: --tracks-dir DIR (default quest-hiit/tracks), --drums-dir DIR
 // (default quest-hiit/audio/drums). See studio/README.md.
 import fs from 'node:fs';
@@ -45,6 +48,8 @@ function parseArgs(argv) {
   }
   return { pos, opt };
 }
+
+const noAudioEnv = () => !['', '0', undefined].includes(process.env.QH_NO_AUDIO);
 
 const rel = (p) => path.relative(process.cwd(), p) || p;
 
@@ -198,7 +203,10 @@ function cmdBuild(ids, opt, dirs) {
     console.log(`chart  ${id}: ${a || b ? 'written' : 'unchanged'} (events ${DIFFICULTIES.map((d) => `${d} ${res.stats.event_counts[d]}`).join(', ')})`);
     built.push({ id, folder, project, res });
   }
-  if (opt['no-audio']) return 0;
+  if (opt['no-audio'] || noAudioEnv()) {
+    console.log('audio  skipped (--no-audio / QH_NO_AUDIO); existing files left as they are');
+    return 0;
+  }
   const ffmpeg = haveFfmpeg();
   if (!ffmpeg) console.log('no ffmpeg with a Vorbis encoder: audio written as .wav (fine for Godot; larger files)');
   console.log(`drums  ${rel(dirs.drums)}: ${writeDrums(dirs.drums)} written`);
@@ -334,7 +342,7 @@ export function main(argv) {
     case 'render': return cmdRender(pos, opt, dirs);
     case 'fetch-grooves': return fetchGrooves(opt, dirs, path.join(STUDIO, '.cache')).then((ids) => (ids.length ? cmdBuild(ids, opt, dirs) : 0));
     default:
-      console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 15).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+      console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 18).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
       return cmd ? 2 : 0;
   }
 }
