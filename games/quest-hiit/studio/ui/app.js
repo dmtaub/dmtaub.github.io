@@ -1,9 +1,9 @@
-// Track Studio entry: loads core, builds the store and every panel, wires the
+// Track Studio entry: builds the store and every panel, wires the
 // top bar, toolbar, transport and keyboard. window.studio is the handle the
 // smoke test (test_ui/smoke.mjs) drives.
 
-import { loadCore, sectionsOf } from "./core.js";
-import { createStore, DIFFS } from "./store.js";
+import * as core from "./core.js";
+import { createStore } from "./store.js";
 import { createTimeline } from "./timeline.js";
 import { createPreview } from "./preview.js";
 import { createPlay } from "./play.js";
@@ -14,10 +14,10 @@ import { createTune, fmtTime } from "./tune.js";
 import * as saver from "./save.js";
 import * as storage from "./storage.js";
 import { h, clear, $, status } from "./dom.js";
-import { NAMES, GESTURE_KEYS, shortName } from "./gestures_ui.js";
+import { GESTURE_KEYS } from "./gestures_ui.js";
 
-const core = await loadCore();
-const store = createStore(core);
+const { DIFFICULTIES, NAMES, sectionsOf } = core;
+const store = createStore();
 
 // ------------------------------------------------------------------ tabs
 const tabs = [...document.querySelectorAll("#tabs button")];
@@ -75,7 +75,7 @@ quality.addEventListener("change", applyQuality);
 store.on("open", (doc) => { if (core.audioFile(doc.project) && quality.value !== "44100:2") { quality.value = "44100:2"; applyQuality(); } });
 
 function loopSection() {
-  const s = sectionsOf(store.build?.arrangement, store.project)[store.section];
+  const s = sectionsOf(store.build?.arrangement)[store.section];
   if (!s) return;
   const l = { start: s.start, end: s.end };
   timeline.setLoop(l);
@@ -136,7 +136,7 @@ $("#zoom-out").addEventListener("click", () => timeline.zoom(0.8));
 $("#zoom-fit").addEventListener("click", () => timeline.fit());
 
 function clearSectionEdits(i = store.section, diff = store.diff) {
-  const s = sectionsOf(store.build?.arrangement, store.project)[i];
+  const s = sectionsOf(store.build?.arrangement)[i];
   if (!s) return 0;
   const inside = (t) => t !== undefined && t >= s.start && t < s.end;
   let removed = 0;
@@ -152,7 +152,7 @@ $("#btn-clear-section").addEventListener("click", () => clearSectionEdits());
 
 function updateEditCount() {
   const p = store.project;
-  $("#edit-count").textContent = p ? `edits: ${DIFFS.map((d) => `${d[0].toUpperCase()}${p.edits[d].length}`).join(" ")}` : "";
+  $("#edit-count").textContent = p ? `edits: ${DIFFICULTIES.map((d) => `${d[0].toUpperCase()}${p.edits[d].length}`).join(" ")}` : "";
 }
 
 // --------------------------------------------------------------- top bar
@@ -182,7 +182,7 @@ async function doSave() {
     const r = await saver.save(store, preview);
     const where = r.where === "repo" ? `Saved to tracks/${store.project.meta.id}/ (${r.results.length} files)` : "Saved in this browser (no dev server) — use Zip to export";
     if (r.chart) status(where, "good");
-    else status(where + ` — studio.json only, no chart: ${store.buildError || store.core.problems(store.project).join("; ")}`, "warn");
+    else status(where + ` — studio.json only, no chart: ${store.buildError || core.problemsOf(store.project).join("; ")}`, "warn");
     library.refresh();
     updateTop();
     return r;
@@ -195,16 +195,6 @@ $("#btn-save").addEventListener("click", () => doSave().catch(() => {}));
 $("#btn-zip").addEventListener("click", async () => {
   try { status("Zipping…"); await saver.downloadZip(store, preview); status("Zip downloaded", "good"); } catch (e) { status(e.message, "error"); }
 });
-
-const badge = $("#core-badge");
-badge.textContent = core.isFake ? "core: stand-in" : "core";
-badge.className = "badge " + (core.isFake ? "warn" : "good");
-badge.title = core.isFake ? "studio/core/ failed to load, using ui/fake_core.js: " + core.error : "studio/core/ loaded";
-if (core.isFake) {
-  const b = $("#banner");
-  b.hidden = false;
-  b.textContent = "studio/core/ didn't load — running on stand-in fakes (output is not real charts). " + core.error;
-}
 
 // -------------------------------------------------------------- keyboard
 const typing = (el) => el && (el.tagName === "INPUT" && !["checkbox", "range", "button", "radio"].includes(el.type) || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);

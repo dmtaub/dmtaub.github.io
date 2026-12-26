@@ -5,6 +5,7 @@
 // Recordings (WAV, MP3, ...) go through audio.js, which calls importSong.
 import { DRUM_CHANNEL, TempoMap, midiEnd, timeSignature } from './midi.js';
 import { drumOnsets, loopBars } from './arrange.js';
+import { isGestureTrack } from './gestures.js';
 import { SCHEMA_VERSION } from './project.js';
 
 export const REST_DENSITY = 0.35;   // bars under 35% of the median onset count...
@@ -56,7 +57,7 @@ export function importSong(midi, opts = {}) {
   const ppq = midi.ppq;
   const bar = ppq * num;
   const tempo = TempoMap.fromMidi(midi);
-  const hasDrums = midi.tracks.some((t) => !t.name.startsWith('G:') && t.events.some((e) => e.type === 'note' && e.channel === DRUM_CHANNEL));
+  const hasDrums = midi.tracks.some((t) => !isGestureTrack(t) && t.events.some((e) => e.type === 'note' && e.channel === DRUM_CHANNEL));
   const onsets = drumOnsets(midi, 1, ppq, num);
   const secs = detectSections(onsets.map((o) => o.tick), midiEnd(midi), bar);
   const firstName = midi.tracks[0]?.name;

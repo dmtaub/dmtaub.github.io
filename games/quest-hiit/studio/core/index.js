@@ -6,6 +6,7 @@ export * from './project.js';
 export * from './theory.js';
 export * from './styles.js';
 export * from './arrange.js';
+export * from './pacing.js';
 export * from './generate.js';
 export * from './importer.js';
 export * from './audio.js';

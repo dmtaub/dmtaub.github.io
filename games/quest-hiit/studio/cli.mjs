@@ -27,7 +27,7 @@ import { DIFFICULTIES, DRUM_SOUNDS } from './core/gestures.js';
 import { parseMidi, writeMidi } from './core/midi.js';
 import { importAudio, isAudioName, isExactAudio, mixRecording } from './core/audio.js';
 import { importLoop, importSong } from './core/importer.js';
-import { audioFile, newProject, newSection, referencedFiles, validate } from './core/project.js';
+import { audioFile, newProject, newSection, problemText, referencedFiles, validate } from './core/project.js';
 import { SAMPLE_RATE, drumOneShot, renderBacking, renderGestures } from './core/synth.js';
 import { decodeWav, encodeWav } from './core/wav.js';
 import { fetchGrooves } from './tools/grooves.mjs';
@@ -51,6 +51,11 @@ function parseArgs(argv) {
 
 const noAudioEnv = () => !['', '0', undefined].includes(process.env.QH_NO_AUDIO);
 
+const readBytes = (p) => new Uint8Array(fs.readFileSync(p));
+const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
+const projectPath = (folder) => path.join(folder, 'studio.json');
+const strip = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
 const rel = (p) => path.relative(process.cwd(), p) || p;
 
 function writeIfChanged(p, data) {
@@ -62,20 +67,20 @@ function writeIfChanged(p, data) {
 }
 
 function projectIds(tracksDir, ids) {
-  const all = fs.existsSync(tracksDir) ? fs.readdirSync(tracksDir).filter((d) => fs.existsSync(path.join(tracksDir, d, 'studio.json'))).sort() : [];
+  const all = fs.existsSync(tracksDir) ? fs.readdirSync(tracksDir).filter((d) => fs.existsSync(projectPath(path.join(tracksDir, d)))).sort() : [];
   if (!ids.length) return all;
-  for (const id of ids) if (!all.includes(id)) throw new Error(`no ${path.join(rel(tracksDir), id, 'studio.json')}`);
+  for (const id of ids) if (!all.includes(id)) throw new Error(`no ${rel(projectPath(path.join(tracksDir, id)))}`);
   return ids;
 }
 
 function loadProject(tracksDir, id) {
   const folder = path.join(tracksDir, id);
-  const project = JSON.parse(fs.readFileSync(path.join(folder, 'studio.json'), 'utf8'));
+  const project = readJson(projectPath(folder));
   const files = new Map();
   for (const f of referencedFiles(project)) {
     const p = path.join(folder, f);
     if (!fs.existsSync(p)) throw new Error(`${id}: missing ${f}`);
-    files.set(f, new Uint8Array(fs.readFileSync(p)));
+    files.set(f, readBytes(p));
   }
   return { folder, project, files };
 }
@@ -132,7 +137,7 @@ function decodeAudio(file) {
     return out;
   }
   if (r.error?.code === 'ENOENT' && /\.wav$/i.test(file)) {
-    const w = decodeWav(new Uint8Array(fs.readFileSync(file)));
+    const w = decodeWav(readBytes(file));
     if (w.sampleRate === SAMPLE_RATE) return [w.channels[0], w.channels[1] || w.channels[0]];
   }
   throw new Error(r.error?.code === 'ENOENT' ? `${rel(file)}: needs ffmpeg (without it only 44.1 kHz 16-bit WAV works)`
@@ -169,7 +174,7 @@ function renderTrackAudio(folder, timing, force, ffmpeg) {
   const todo = force ? jobs : jobs.filter(([name]) => !fresh(path.join(folder, name), inputs));
   if (!todo.length) return 'up to date';
   const t0 = Date.now();
-  const c = timing || readChart(new Uint8Array(fs.readFileSync(chart)));
+  const c = timing || readChart(readBytes(chart));
   const endTick = c.endTick;
   for (const [name, d] of todo) {
     const ch = d === null ? backing(c, endTick, recording) : renderGestures(c.gestures[d] || [], c.tempo, { endTick });
@@ -219,7 +224,7 @@ function cmdBuild(ids, opt, dirs) {
       const folder = path.join(dirs.tracks, id);
       if (built.some((b) => b.id === id) || !fs.existsSync(path.join(folder, 'chart.mid'))) continue;
       if (['.ogg', '.wav'].some((e) => fs.existsSync(path.join(folder, 'backing' + e)))) continue;
-      const c = readChart(new Uint8Array(fs.readFileSync(path.join(folder, 'chart.mid'))));
+      const c = readChart(readBytes(path.join(folder, 'chart.mid')));
       writeAudio(path.join(folder, 'backing'), renderBacking(c), ffmpeg);
       console.log(`audio  ${id}: rendered backing (chart only)`);
     }
@@ -245,73 +250,87 @@ function cmdCheck(ids, opt, dirs) {
   return 0;
 }
 
+/** Project metadata given on the command line. */
+const metaOptions = (opt) => strip({ title: opt.title, artist: opt.artist, license: opt.license, credit: opt.credit, source_url: opt['source-url'] });
+
+const describeSections = (project) => `sections ${project.sections.map((s) => `${s.kind}x${s.bars}`).join(' ')}`;
+
+/** A whole song replaces the project, so it needs --force when there is one. */
+function refuseReplacing(folder, opt) {
+  const p = projectPath(folder);
+  if (fs.existsSync(p) && !opt.force) throw new Error(`${rel(p)} exists (--force to replace)`);
+}
+
+function assertValid(project) {
+  const problems = validate(project);
+  if (problems.length) throw new Error(problemText(problems));
+}
+
+/** Write studio.json and `files` ({"loops/x.mid": bytes}), then build the track. */
+function writeImport(folder, project, files, opt, dirs) {
+  assertValid(project);
+  fs.mkdirSync(path.join(folder, 'loops'), { recursive: true });
+  for (const [name, bytes] of Object.entries(files)) fs.writeFileSync(path.join(folder, name), bytes);
+  fs.writeFileSync(projectPath(folder), JSON.stringify(project, null, 2) + '\n');
+  const written = Object.keys(files).map((name) => rel(path.join(folder, name)) + (name === audioFile(project) ? ' (not committed)' : ''));
+  console.log(`wrote  ${[rel(projectPath(folder)), ...written].join(', ')}`);
+  return cmdBuild([opt.id], opt, dirs);
+}
+
 function cmdImport(args, opt, dirs) {
   const src = args[0];
   if (!src || !opt.id) throw new Error('usage: import <file.mid|audio file> --id <id> [--as song|loop]');
-  const id = opt.id;
-  const folder = path.join(dirs.tracks, id);
+  const folder = path.join(dirs.tracks, opt.id);
   if (isAudioName(src)) return cmdImportAudio(src, folder, opt, dirs);
-  const bytes = new Uint8Array(fs.readFileSync(src));
+  const bytes = readBytes(src);
   const midi = parseMidi(bytes);
   const file = `loops/${path.basename(src).replace(/[^\w.-]+/g, '_')}`;
-  const meta = { title: opt.title, artist: opt.artist, license: opt.license, credit: opt.credit, source_url: opt['source-url'] };
   const as = opt.as || 'song';
   let project;
-  const projPath = path.join(folder, 'studio.json');
   if (as === 'song') {
-    if (fs.existsSync(projPath) && !opt.force) throw new Error(`${rel(projPath)} exists (--force to replace)`);
-    project = importSong(midi, { id, file, seed: opt.seed ? Number(opt.seed) : 0, strip_drums: !!opt['strip-drums'], ...strip(meta) });
-    console.log(`song   ${id}: gestures from ${project.song.gesture_from}; sections ${project.sections.map((s) => `${s.kind}x${s.bars}`).join(' ')}`);
-  } else if (as === 'loop') {
-    const info = importLoop(midi);
-    const role = opt.role || info.role;
-    console.log(`loop   ${file}: role ${role} (guess ${info.role}), ${info.bars} bar(s), ${info.bpm} bpm, tracks ${info.tracks.map((t) => `${t.index}:${t.name || '-'}=${t.role}`).join(' ')}`);
-    project = fs.existsSync(projPath) ? JSON.parse(fs.readFileSync(projPath, 'utf8'))
-      : newProject({ id, ...strip(meta), sections: [newSection({ kind: 'work', bars: Math.max(8, info.bars), bpm: info.bpm, backing: { generated: [], loops: [] } })] });
-    Object.assign(project.meta, strip(meta));
-    const targets = opt.section !== undefined ? [Number(opt.section)] : project.sections.map((_, i) => i);
-    for (const i of targets) {
-      const s = project.sections[i];
-      if (!s) throw new Error(`no section ${i}`);
-      s.backing = s.backing || { generated: [], loops: [] };
-      s.backing.loops = s.backing.loops || [];
-      s.backing.loops.push({ file, track: null, role, transpose: 0, gain: 1 });
-      if (role === 'drums' && s.kind !== 'rest' && (s.gesture_source || 'generated') === 'generated') s.gesture_source = `loop:${s.backing.loops.length - 1}`;
-    }
-  } else throw new Error('--as song|loop');
-  const problems = validate(project);
-  if (problems.length) throw new Error(problems.map((p) => `${p.path}: ${p.message}`).join('; '));
-  fs.mkdirSync(path.join(folder, 'loops'), { recursive: true });
-  fs.writeFileSync(path.join(folder, file), bytes);
-  fs.writeFileSync(projPath, JSON.stringify(project, null, 2) + '\n');
-  console.log(`wrote  ${rel(projPath)}, ${rel(path.join(folder, file))}`);
-  return cmdBuild([id], opt, dirs);
+    refuseReplacing(folder, opt);
+    project = importSong(midi, { id: opt.id, file, seed: Number(opt.seed || 0), strip_drums: !!opt['strip-drums'], ...metaOptions(opt) });
+    console.log(`song   ${opt.id}: gestures from ${project.song.gesture_from}; ${describeSections(project)}`);
+  } else if (as === 'loop') project = stackLoop(folder, midi, file, opt);
+  else throw new Error('--as song|loop');
+  return writeImport(folder, project, { [file]: bytes }, opt, dirs);
+}
+
+/** The project in `folder` (a new one if missing) with the loop added to --section, or to every section. */
+function stackLoop(folder, midi, file, opt) {
+  const info = importLoop(midi);
+  const role = opt.role || info.role;
+  console.log(`loop   ${file}: role ${role} (guess ${info.role}), ${info.bars} bar(s), ${info.bpm} bpm, tracks ${info.tracks.map((t) => `${t.index}:${t.name || '-'}=${t.role}`).join(' ')}`);
+  const meta = metaOptions(opt);
+  const project = fs.existsSync(projectPath(folder)) ? readJson(projectPath(folder))
+    : newProject({ id: opt.id, ...meta, sections: [newSection({ kind: 'work', bars: Math.max(8, info.bars), bpm: info.bpm, backing: { generated: [], loops: [] } })] });
+  Object.assign(project.meta, meta);
+  const targets = opt.section !== undefined ? [Number(opt.section)] : project.sections.map((_, i) => i);
+  for (const i of targets) {
+    const s = project.sections[i];
+    if (!s) throw new Error(`no section ${i}`);
+    s.backing = s.backing || { generated: [], loops: [] };
+    s.backing.loops = s.backing.loops || [];
+    s.backing.loops.push({ file, track: null, role, transpose: 0, gain: 1 });
+    if (role === 'drums' && s.kind !== 'rest' && (s.gesture_source || 'generated') === 'generated') s.gesture_source = `loop:${s.backing.loops.length - 1}`;
+  }
+  return project;
 }
 
 function cmdImportAudio(src, folder, opt, dirs) {
-  const id = opt.id;
-  const projPath = path.join(folder, 'studio.json');
   if (opt.as === 'loop') throw new Error('a recording can only be imported as a song');
-  if (fs.existsSync(projPath) && !opt.force) throw new Error(`${rel(projPath)} exists (--force to replace)`);
+  refuseReplacing(folder, opt);
   const base = path.basename(src).replace(/\.[^.]*$/, '').replace(/[^\w-]+/g, '_');
   const exact = isExactAudio(src);
   const audio = `loops/${base}${exact ? path.extname(src).toLowerCase() : '.wav'}`;
   const channels = decodeAudio(src);
-  const { project, midi, analysis } = importAudio(channels, SAMPLE_RATE, { id, audio, file: `loops/${base}.mid`, seed: opt.seed ? Number(opt.seed) : 0,
-    ...strip({ title: opt.title || base, artist: opt.artist, license: opt.license, credit: opt.credit, source_url: opt['source-url'] }) });
-  const problems = validate(project);
-  if (problems.length) throw new Error(problems.map((p) => `${p.path}: ${p.message}`).join('; '));
+  const { project, midi, analysis } = importAudio(channels, SAMPLE_RATE, { id: opt.id, audio, file: `loops/${base}.mid`, seed: Number(opt.seed || 0),
+    ...metaOptions(opt), title: opt.title || base });
+  assertValid(project);
   const count = (k) => analysis.onsets.filter((o) => o.kind === k).length;
-  console.log(`audio  ${id}: ${analysis.bpm.toFixed(1)} bpm${analysis.steady ? '' : ' (tempo varies)'}; ${['kick', 'snare', 'hat', 'open_hat', 'crash'].map((k) => `${k} ${count(k)}`).join(', ')}; sections ${project.sections.map((s) => `${s.kind}x${s.bars}`).join(' ')}`);
-  fs.mkdirSync(path.join(folder, 'loops'), { recursive: true });
-  if (exact) fs.copyFileSync(src, path.join(folder, audio)); else fs.writeFileSync(path.join(folder, audio), encodeWav(channels, SAMPLE_RATE));
-  fs.writeFileSync(path.join(folder, project.song.file), writeMidi(midi));
-  fs.writeFileSync(projPath, JSON.stringify(project, null, 2) + '\n');
-  console.log(`wrote  ${rel(projPath)}, ${rel(path.join(folder, audio))} (not committed), ${rel(path.join(folder, project.song.file))}`);
-  return cmdBuild([id], opt, dirs);
+  console.log(`audio  ${opt.id}: ${analysis.bpm.toFixed(1)} bpm${analysis.steady ? '' : ' (tempo varies)'}; ${['kick', 'snare', 'hat', 'open_hat', 'crash'].map((k) => `${k} ${count(k)}`).join(', ')}; ${describeSections(project)}`);
+  return writeImport(folder, project, { [audio]: exact ? readBytes(src) : encodeWav(channels, SAMPLE_RATE), [project.song.file]: writeMidi(midi) }, opt, dirs);
 }
-
-const strip = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
 function cmdRender(args, opt, dirs) {
   const id = args[0];
@@ -320,7 +339,7 @@ function cmdRender(args, opt, dirs) {
   const ffmpeg = haveFfmpeg();
   writeDrums(dirs.drums);
   let timing = null;
-  if (fs.existsSync(path.join(folder, 'studio.json'))) {
+  if (fs.existsSync(projectPath(folder))) {
     const { project, res } = build(dirs.tracks, id);
     timing = timingOf(res, project);
   }

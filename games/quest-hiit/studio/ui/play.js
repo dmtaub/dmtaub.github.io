@@ -2,7 +2,6 @@
 // separate window. Protocol: docs/STUDIO.md "Game handoff". The game says
 // qh:hello when it boots with ?studio=1; we answer with qh:load.
 
-import { bufferOf, trackJsonText } from "./core.js";
 import { playBuildPresent } from "./storage.js";
 import { h, clear } from "./dom.js";
 
@@ -120,9 +119,9 @@ export function createPlay(store, preview, timeline, els) {
     const msg = {
       type: "qh:load",
       id: store.project.meta.id,
-      chart: bufferOf(b.chartMid),
-      track: trackJsonText(b.trackJson),
-      backing: wav ? bufferOf(wav) : null,
+      chart: b.chartMid.slice().buffer,
+      track: b.trackJson,
+      backing: wav ? wav.buffer : null,
       backingExt: "wav",
       difficulty: store.diff,
       autostart: true,

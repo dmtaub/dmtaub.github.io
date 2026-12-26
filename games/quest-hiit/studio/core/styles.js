@@ -1,6 +1,6 @@
 // Backing styles: a whole band per style (drum kit pattern, bass line, chords,
-// arpeggio, melody), written as 16-step strings. `project.style` picks one; without it
-// a project gets arrange.js's plain four-part backing.
+// arpeggio, melody), written as 16-step strings. `project.style` picks one;
+// without it a project gets arrange.js's plain four-part backing.
 //
 // Song form: every work section is built from 8-bar phrases that alternate
 // verse and chorus and end on a chorus. The chorus brings the song's melody:
@@ -16,7 +16,7 @@
 // tone index 0-9. In all of them '-' holds and '.' rests.
 // `level` scales everything but the drums, to keep the songs equally loud.
 import { DRUM } from './gestures.js';
-import { DRUM_CHANNEL, ev, namedTrack } from './midi.js';
+import { DRUM_CHANNEL, clampVel, ev, namedTrack } from './midi.js';
 import { rng } from './rng.js';
 import { chord, degreePitch, parseKey } from './theory.js';
 
@@ -220,7 +220,7 @@ export function styledParts(project, sectionsTicks, ppq, bpb, defaultParts) {
     const on = (part) => want.has(PARTS[part].toggle);
     const add = (part, tick, len, note, vel) => {
       if (part !== 'drums') vel *= style.level ?? 1;
-      if (on(part)) notes[part].push(ev.note(Math.round(tick), PARTS[part].channel, note, Math.max(1, Math.min(127, Math.round(vel))), Math.round(len)));
+      if (on(part)) notes[part].push(ev.note(Math.round(tick), PARTS[part].channel, note, clampVel(vel), Math.round(len)));
     };
     const r = rng(seed, id, 'style', si);
     const inten = s.intensity ?? 0.5;

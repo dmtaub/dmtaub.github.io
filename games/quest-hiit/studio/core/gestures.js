@@ -2,6 +2,9 @@
 // gesture track (G:<difficulty>) a note's CHANNEL is the gesture and its NOTE
 // NUMBER is the GM drum sound played when it lands (docs/CHART_FORMAT.md).
 
+export const GESTURE_PREFIX = 'G:';
+export const isGestureTrack = (track) => (track.name || '').startsWith(GESTURE_PREFIX);
+
 export const G = Object.freeze({
   STRAIGHT_L: 0, STRAIGHT_R: 1, HOOK_L: 2, HOOK_R: 3, UPPERCUT_L: 4, UPPERCUT_R: 5,
   BLOCK_HIGH: 6, BLOCK_LOW: 7, BLOCK_LEFT: 8, BLOCK_RIGHT: 9,
@@ -38,6 +41,9 @@ export const DRUM_NAMES = Object.freeze({
   36: 'kick', 38: 'snare', 42: 'closed hat', 46: 'open hat', 41: 'low tom',
   45: 'mid tom', 48: 'high tom', 49: 'crash', 51: 'ride',
 });
+
+/** GM crash and splash cymbals. */
+export const CRASHES = Object.freeze(new Set([49, 52, 55, 57]));
 
 export const ACCENT_VELOCITY = 100; // velocity >= this = accent
 export const DUCK_HOLD_BEATS = 1;

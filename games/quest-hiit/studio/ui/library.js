@@ -1,9 +1,9 @@
 // Library: repo tracks (dev API or static tracks/index.json) and projects
 // kept in this browser. New / open / duplicate / delete (browser ones only).
 
+import { TRACK_ID_RE, newProject } from "./core.js";
 import { h, clear, status } from "./dom.js";
 import * as storage from "./storage.js";
-import { ID_RE } from "./save.js";
 
 export function createLibrary(store, el, hooks) {
   let repo = [];
@@ -20,7 +20,7 @@ export function createLibrary(store, el, hooks) {
     for (;;) {
       const id = prompt("Track id (lowercase letters, digits, _):", suggest);
       if (id === null) return null;
-      if (!ID_RE.test(id)) { alert("Use only a-z, 0-9 and _"); continue; }
+      if (!TRACK_ID_RE.test(id)) { alert("Use only a-z, 0-9 and _"); continue; }
       const taken = repo.some((t) => t.id === id) || user.some((t) => t.id === id);
       if (taken && !confirm(`"${id}" already exists. Use it anyway (saving overwrites)?`)) continue;
       return id;
@@ -32,7 +32,7 @@ export function createLibrary(store, el, hooks) {
     async newProject(id) {
       id = id || (await askId("my_workout"));
       if (!id) return;
-      const p = store.core.newProject({ id, title: id.replace(/_/g, " ") });
+      const p = newProject({ id, title: id.replace(/_/g, " ") });
       p.meta.id = id;
       store.open({ id, origin: "new", project: p, loops: new Map() });
       store.dirty = true;

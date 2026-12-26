@@ -15,6 +15,8 @@
 //   {type:"sysex", status:0xF0|0xF7, data:Uint8Array}
 // End-of-track metas are not kept as events: the track's `endTick` holds it.
 
+import { firstIndex } from './search.js';
+
 export const META = {
   TEXT: 0x01, COPYRIGHT: 0x02, TRACK_NAME: 0x03, INSTRUMENT: 0x04, LYRIC: 0x05,
   MARKER: 0x06, CUE: 0x07, END_OF_TRACK: 0x2f, TEMPO: 0x51, TIME_SIGNATURE: 0x58,
@@ -22,6 +24,11 @@ export const META = {
 };
 export const DEFAULT_TEMPO_US = 500000; // 120 BPM
 export const DRUM_CHANNEL = 9;
+
+/** Nearest value a note velocity (1..127) or a tempo event (usec per quarter) can hold. */
+export const clampVel = (v) => Math.max(1, Math.min(127, Math.round(v)));
+export const clampUs = (us) => Math.max(1, Math.min(0xffffff, Math.round(us)));
+export const bpmToUs = (bpm) => clampUs(60000000 / bpm);
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -33,10 +40,7 @@ export const ev = {
   program: (tick, channel, program) => ({ tick, type: 'program', channel, program }),
   cc: (tick, channel, controller, value) => ({ tick, type: 'cc', channel, controller, value }),
   text: (tick, meta, text) => ({ tick, type: 'meta', meta, data: enc.encode(text), text }),
-  tempo: (tick, bpm) => {
-    const us = Math.max(1, Math.min(0xffffff, Math.round(60000000 / bpm)));
-    return { tick, type: 'meta', meta: META.TEMPO, data: u24(us), tempo: us };
-  },
+  tempo: (tick, bpm) => ev.tempoUs(tick, bpmToUs(bpm)),
   tempoUs: (tick, us) => ({ tick, type: 'meta', meta: META.TEMPO, data: u24(us), tempo: us }),
   timeSignature: (tick, num = 4, den = 4) => ({
     tick, type: 'meta', meta: META.TIME_SIGNATURE,
@@ -272,7 +276,7 @@ function vlqBytes(n) {
   return out.reverse();
 }
 
-export function concat(parts) {
+function concat(parts) {
   const n = parts.reduce((s, p) => s + p.length, 0);
   const out = new Uint8Array(n);
   let o = 0;
@@ -333,11 +337,8 @@ export class TempoMap {
 
   static fromMidi(mid) { return new TempoMap(mid.ppq, tempoChanges(mid)); }
 
-  _idx(arr, x) {
-    let lo = 0, hi = arr.length - 1;
-    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (arr[m] <= x) lo = m; else hi = m - 1; }
-    return lo;
-  }
+  /** Index of the segment holding `x`. */
+  _idx(arr, x) { return Math.max(0, firstIndex(arr, (v) => v > x) - 1); }
 
   tickToSec(tick) {
     const i = this._idx(this.ticks, tick);

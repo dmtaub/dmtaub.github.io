@@ -2,24 +2,24 @@
 // Deterministic by project.seed (+ meta.id, difficulty, section index), then
 // project.edits are applied and locked (docs/STUDIO.md).
 //
-// Grid sections (gesture_source "generated"): strikes on the beat grid (up to
-// `subdivision` per beat), blocks on phrase accents, steps mid-phrase, ducks
-// at phrase ends. Groove sections ("drums") are the same, but a strike needs a
-// hit of the generated drum part on its slot and takes its tick and sound:
-// kicks and snares are favoured over hats. Onset sections ("song", "loop:<i>"):
-// drum onsets map to strikes (crash -> blocks; hats and rides fill the gaps),
-// thinned per difficulty and placed on the onset's own tick, so a hit lands on
-// the sound even when the player was off the grid.
-// Every section is cut into stretches (planStretches): each sticks to one main
-// strike and one extra (a block, steps or ducks), with an uppercut closing a
-// phrase now and then, so the player always knows what they are doing.
-// The opening eases in (EASE_STAGES): sparse, evenly spaced straights, then the
-// section's own pattern.
-// Rest sections follow `rest_behavior`. Then the ergonomic rules filter it all.
-import { DIFFICULTIES, DRUM, G, GROUPS, defaultLength, defaultSound, expandGestures, isBlock, isStrike, toCode } from './gestures.js';
+// How each `gesture_source` places its candidates:
+// - "generated": strikes on the beat grid (up to `subdivision` per beat),
+//   blocks on phrase accents, steps mid-phrase, ducks at phrase ends.
+// - "drums": the same, but a strike needs a hit of the generated drum part on
+//   its slot and takes its tick and sound; kicks and snares win over hats.
+// - "song", "loop:<i>": drum onsets become strikes (crash -> blocks; hats and
+//   rides fill the gaps), thinned per difficulty. A hit takes the onset's own
+//   tick, so it lands on the sound even when the player was off the grid.
+//
+// pacing.js decides what each bar is about and eases the opening in. Rest
+// sections follow `rest_behavior`. The ergonomic rules (rules.js) filter it all.
+import { CRASHES, DIFFICULTIES, DRUM, G, GROUPS, defaultLength, defaultSound, expandGestures, isBlock, isStrike, toCode } from './gestures.js';
+import { clampVel } from './midi.js';
+import { PHRASE_BARS, blocksIn, closePhrases, curveScale, easeIn, planStretches } from './pacing.js';
 import { sectionParams, workoutParams } from './project.js';
 import { applyRules } from './rules.js';
 import { rng } from './rng.js';
+import { firstIndex } from './search.js';
 
 // Per difficulty [easy, normal, hard] base rates; mix weights multiply them.
 const RATE = {
@@ -29,21 +29,6 @@ const RATE = {
   block: [0.75, 0.95, 1], blockMid: [0.25, 0.4, 0.5],
   step: [0.95, 0.9, 0.75], duck: [0.6, 0.9, 0.95],
 };
-// Share of hook stretches next to straight ones, at equal mix weights.
-const HOOK_SHARE = [0.1, 0.5, 0.5];
-// Per level (project meta.level): bars per stretch, and how many of its 4-bar
-// phrases go by for each one closed with an uppercut (always 2 on easy).
-const STRETCH_BARS = [8, 8, 4];
-const CLOSE_EVERY = [2, 1, 1];
-const PHRASE_BARS = 4;
-// Opening stages per difficulty: one strike every `bars` bars, or `hits` per
-// bar. Each lasts a third of the ease-in; the last third is ungated.
-const EASE_STAGES = [
-  [{ bars: 2, hits: 1 }, { bars: 1, hits: 1 }],
-  [{ bars: 1, hits: 1 }, { bars: 1, hits: 2 }],
-  [{ bars: 1, hits: 1 }, { bars: 1, hits: 2 }],
-];
-const EASE_AUTO_BARS = 8, EASE_MAX_BARS = 16;
 const MAX_SUBDIVISION = [1, 2, 4];
 const ONSET_GRID = [1, 0.5, 0.25];          // beats
 const ONSET_THIN_SEC = [0.5, 0.27, 0.15];
@@ -56,112 +41,9 @@ const HATS = { 42: DRUM.HAT_CLOSED, 44: DRUM.HAT_CLOSED, 46: DRUM.HAT_OPEN, 51: 
 const KICKS = new Set([35, 36]);
 const SNARES = new Set([37, 38, 39, 40]);
 const TOMS = { 41: DRUM.TOM_LOW, 43: DRUM.TOM_LOW, 45: DRUM.TOM_MID, 47: DRUM.TOM_MID, 48: DRUM.TOM_HIGH, 50: DRUM.TOM_HIGH };
-const CRASHES = new Set([49, 52, 55, 57]);
 const ACCENT_VEL = 104, BLOCK_VEL = 112, PLAIN_MAX = 96;
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
-
-/** Density multiplier for section `i` from the workout curve. */
-export function curveScale(curve, arrangement, i) {
-  const s = arrangement.sectionsTicks[i];
-  const total = arrangement.sectionsTicks.at(-1).end || 1;
-  const x = (s.start + s.end) / 2 / total;
-  if (curve === 'ramp') return 0.8 + 0.4 * x;
-  if (curve === 'pyramid') return 0.8 + 0.4 * (1 - Math.abs(2 * x - 1));
-  return 1;
-}
-
-/**
- * The gradual opening, as tick -> null (not eased) | {index, on}: stage index
- * and whether a strike may land on that tick. Covers the first non-rest
- * section from the end of the lead-in: all of a warmup (up to EASE_MAX_BARS),
- * else EASE_AUTO_BARS; `ease_in_bars` overrides the length, 0 turns it off.
- */
-export function easeIn(project, arr, wp, di) {
-  const { ppq, beatsPerBar: bpb } = arr;
-  const bar = ppq * bpb;
-  const si = project.sections.findIndex((s) => s.kind !== 'rest');
-  if (si < 0) return () => null;
-  const { start, end } = arr.sectionsTicks[si];
-  const from = Math.max(start, wp.lead_in_bars * bar);
-  const room = Math.floor((end - from) / bar);
-  const auto = project.sections[si].kind === 'warmup' ? EASE_MAX_BARS : EASE_AUTO_BARS;
-  const bars = Math.min(room, wp.ease_in_bars ?? auto);
-  if (bars < 1) return () => null;
-  return (tick) => {
-    const rel = tick - from;
-    const b = Math.floor(rel / bar);
-    if (rel < 0 || b >= bars) return null;
-    const index = Math.floor((b * 3) / bars);
-    const stage = EASE_STAGES[di][index];
-    if (!stage) return null;
-    const inBar = rel - b * bar;
-    const beat2 = stage.hits > 1 && bpb >= 4 ? Math.floor(bpb / 2) * ppq : 0;
-    return { index, on: b % stage.bars === 0 && (inBar === 0 || inBar === beat2) };
-  };
-}
-
-/**
- * What each bar of a section is about: bar -> {main, block, step, duck, close}.
- * `main` is the base (left-hand) code of every strike, null when none is
- * allowed; at most one of `block` (its code, or null), `step` and `duck` is
- * set; `close` marks phrases that end on an uppercut. `turn` carries the hook
- * share from section to section, so stretches keep alternating.
- */
-function planStretches(s, sp, codes, di, level, r, turn) {
-  const has = (base) => codes.has(base) || codes.has(base + 1);
-  const wS = has(G.STRAIGHT_L) ? sp.mix.straight ?? 1 : 0;
-  const wH = has(G.HOOK_L) ? sp.mix.hook ?? 1 : 0;
-  const wU = has(G.UPPERCUT_L) ? sp.mix.uppercut ?? 1 : 0;
-  const share = wS + wH > 0 ? (HOOK_SHARE[di] * wH) / (HOOK_SHARE[di] * wH + (1 - HOOK_SHARE[di]) * wS) : 0;
-  const blocks = [...codes].filter(isBlock).sort((a, b) => a - b);
-  const extras = [];
-  if (blocks.length) extras.push('block');
-  if (GROUPS.step.some((c) => codes.has(c))) extras.push('step');
-  if (codes.has(G.DUCK)) extras.push('duck');
-  const li = Math.min(level, STRETCH_BARS.length) - 1;
-  const len = sp.stretch_bars ?? STRETCH_BARS[li];
-  const first = extras.length ? r.int(extras.length) : 0;
-  const plan = [];
-  let cur = null;
-  for (let b = 0; b < s.bars; b++) {
-    if (b % len === 0) {
-      let main = wS > 0 ? G.STRAIGHT_L : wH > 0 ? G.HOOK_L : wU > 0 ? G.UPPERCUT_L : null;
-      if (wS > 0 && wH > 0) {
-        turn.hook += share;
-        if (turn.hook >= 1 - 1e-9) { turn.hook -= 1; main = G.HOOK_L; }
-      }
-      const extra = extras[(first + b / len) % extras.length];
-      cur = { main, block: extra === 'block' ? r.choice(blocks) : null, step: extra === 'step', duck: extra === 'duck' };
-    }
-    const phrase = Math.floor(b / PHRASE_BARS);
-    const close = wU > 0 && cur.main !== G.UPPERCUT_L && (phrase + 1) % (di === 0 ? 2 : CLOSE_EVERY[li]) === 0;
-    plan.push({ ...cur, close });
-  }
-  return plan;
-}
-
-/**
- * End the phrases marked `close` on an uppercut: the last strike of the last
- * bar up to beat 4, which the ergonomic rules keep even before a block.
- */
-function closePhrases(out, from, plan, codes, start, ppq, bpb, resound) {
-  const bar = ppq * bpb;
-  const last = new Map();
-  for (let i = from; i < out.length; i++) {
-    const e = out[i];
-    const b = Math.floor((e.tick - start) / bar);
-    if (!isStrike(e.gesture) || e.eased || b % PHRASE_BARS !== PHRASE_BARS - 1 || !plan[b]?.close) continue;
-    if (e.tick - start - b * bar > (bpb - 1) * ppq) continue;
-    if (out.some((x) => x.tick === e.tick && !isStrike(x.gesture))) continue;
-    if (!(last.get(b)?.tick > e.tick)) last.set(b, e);
-  }
-  for (const e of last.values()) {
-    const g = G.UPPERCUT_L + (e.gesture & 1);
-    e.gesture = codes.has(g) ? g : g ^ 1;
-    if (resound) e.sound = defaultSound(e.gesture, e.tick, ppq, bpb);
-  }
-}
 
 /** Codes a section may use on a difficulty: allow ∩ mix > 0 ∩ palette. */
 function allowedCodes(sp, dp) {
@@ -253,9 +135,8 @@ function clearBeforeBlocks(cands, ctx, dp) {
   return cands.filter((c) => {
     if (!isStrike(c.gesture)) return true;
     const t = ctx.tempo.tickToSec(c.tick);
-    let lo = 0, hi = blocks.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (blocks[m] <= t) lo = m + 1; else hi = m; }
-    return !(lo < blocks.length && blocks[lo] - t < gap + 0.02);
+    const next = blocks[firstIndex(blocks, (b) => b > t)];
+    return next === undefined || next - t >= gap + 0.02;
   });
 }
 
@@ -272,7 +153,7 @@ function candidates(project, arr, difficulty, wp) {
   const level = project.meta?.level || 1;
   const turn = { hook: 0 };
   const cand = (tick, gesture, sound, vel, priority, dur) => out.push({
-    tick: Math.round(tick), gesture, sound, vel: Math.max(1, Math.min(127, Math.round(vel))),
+    tick: Math.round(tick), gesture, sound, vel: clampVel(vel),
     dur: dur || defaultLength(gesture, ppq), priority, locked: false, eased: !!ease(tick),
   });
   project.sections.forEach((s, si) => {
@@ -298,8 +179,7 @@ function candidates(project, arr, difficulty, wp) {
       if (st.lane !== 0) { st.lane = 0; g = G.STEP_CENTER; }
       else if (r.random() < 0.5) { st.lane = -1; g = G.STEP_LEFT; }
       else { st.lane = 1; g = G.STEP_RIGHT; }
-      if (!codes.has(g)) { const alt = GROUPS.step.find((c) => codes.has(c)); g = alt; }
-      return g;
+      return codes.has(g) ? g : GROUPS.step.find((c) => codes.has(c));
     };
     const onsets = arr.onsetsBySection[si];
     const groove = arr.grooveBySection?.[si] ? gridHits(arr.grooveBySection[si], ppq / 4) : null;
@@ -350,8 +230,7 @@ function candidates(project, arr, difficulty, wp) {
       // grid sections: blocks on phrase accents; all sections: steps mid-phrase, ducks at phrase ends
       const { main, block, step: steps, duck } = plan[b];
       if (!onsets && block !== null && phrase === 0 && r.random() < RATE.block[di] * w('block')) {
-        const g = block;
-        cand(t0, g, defaultSound(g), blockVel(BLOCK_VEL), 5);
+        cand(t0, block, defaultSound(block), blockVel(BLOCK_VEL), 5);
       }
       if (steps && phrase === 2 && r.random() < RATE.step[di] * w('step')) {
         const g = step();
@@ -432,7 +311,7 @@ const hitSound = ({ k, n }) => (k === 'snare' ? DRUM.SNARE : k === 'tom' ? TOMS[
 
 function onsetCandidates(onsets, o) {
   const { di, dn, ppq, bpb, r, codes, plan, start, accent, crashSet, pickHand, strikeCode, cand, tempo, st, ease } = o;
-  const blocks = [...codes].filter(isBlock).sort((a, b) => a - b);
+  const blocks = blocksIn(codes);
   const grid = Math.round(ppq * ONSET_GRID[di]);
   const thin = ONSET_THIN_SEC[di] / (0.4 + dn);
   const keepOff = ONSET_KEEP_OFF_MAIN[di] * Math.min(1, dn / 0.6);

@@ -5,6 +5,7 @@
 //   const [L, R] = renderBacking(arrangement)            // every non-"G:" track
 //   const [L, R] = renderGestures(gestures.hard, arrangement.tempo, {endTick})
 //   const hit = drumOneShot(38, 44100)
+import { CRASHES, isGestureTrack } from './gestures.js';
 import { DRUM_CHANNEL } from './midi.js';
 import { rng } from './rng.js';
 
@@ -145,7 +146,7 @@ export function drumOneShot(note, sr = SAMPLE_RATE) {
   } else if (TOM_PITCH[note]) {
     n = N(0.5); const f = TOM_PITCH[note];
     x = add(mul(sweep(f * 1.6, f, 0.05, n), decay(0.18, n)), mul(lp(noise(n), 6), decay(0.02, n), 0.3));
-  } else if ([49, 52, 55, 57].includes(note)) {
+  } else if (CRASHES.has(note)) {
     n = N(0.6);
     const nz = hp(noise(n)); const dc = decay(0.28, n); x = new Float32Array(n);
     for (let i = 0; i < n; i++) {
@@ -204,12 +205,12 @@ function alloc(seconds, sr, channels, length) {
 /**
  * Render every backing track (names not starting with "G:") of an arrangement
  * or a readChart() result. Returns one Float32Array per channel, length =
- * end of song + tailSec (or `length` samples when given). Channel 9 = GM drums; other channels pick an
- * instrument from their first program change.
+ * end of song + tailSec (or `length` samples when given). Channel 9 = GM drums; other
+ * channels pick an instrument from their first program change.
  */
 export function renderBacking(arrangement, { sampleRate = SAMPLE_RATE, channels = 2, tailSec = TAIL_SEC, endTick, length } = {}) {
   const tempo = arrangement.tempo;
-  const tracks = (arrangement.backingTracks || arrangement.backing || []).filter((t) => !(t.name || '').startsWith('G:'));
+  const tracks = (arrangement.backingTracks || arrangement.backing || []).filter((t) => !isGestureTrack(t));
   const end = endTick ?? arrangement.endTick ?? 0;
   const out = alloc(tempo.tickToSec(end) + tailSec, sampleRate, channels, length);
   const n = out[0].length;

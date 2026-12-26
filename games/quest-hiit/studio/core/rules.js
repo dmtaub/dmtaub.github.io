@@ -13,6 +13,7 @@
 // {tempo: TempoMap, beatsPerBar}.
 import { DRUM_SOUNDS, DUCK_HOLD_BEATS, defaultLength, handOf, isBlock, isDuck, isStep, isStrike, nameOf, otherHand } from './gestures.js';
 import { defaults } from './project.js';
+import { firstIndex } from './search.js';
 
 const EPS = 1e-9;
 
@@ -59,12 +60,10 @@ function conflict(a, b, c) {
   return null;
 }
 
+/** Every conflict of `x` with `list` (sorted by t). */
 function conflicts(x, list, c, window) {
-  // list sorted by t; binary search the first index with t >= x.t - window
-  let lo = 0, hi = list.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (list[m].t < x.t - window) lo = m + 1; else hi = m; }
   const out = [];
-  for (let i = lo; i < list.length && list[i].t <= x.end + window; i++) {
+  for (let i = firstIndex(list, (y) => y.t >= x.t - window); i < list.length && list[i].t <= x.end + window; i++) {
     const y = list[i];
     const r = y.t < x.t || (y.t === x.t && y.tick <= x.tick) ? conflict(y, x, c) : conflict(x, y, c);
     if (r) out.push(r);
@@ -73,9 +72,7 @@ function conflicts(x, list, c, window) {
 }
 
 function insertSorted(list, x) {
-  let lo = 0, hi = list.length;
-  while (lo < hi) { const m = (lo + hi) >> 1; if (list[m].t <= x.t) lo = m + 1; else hi = m; }
-  list.splice(lo, 0, x);
+  list.splice(firstIndex(list, (y) => y.t > x.t), 0, x);
 }
 
 /**

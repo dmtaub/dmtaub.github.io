@@ -3,7 +3,7 @@ import { arrange } from './arrange.js';
 import { buildChart, chartStats, trackJson } from './chart_io.js';
 import { generateDetailed } from './generate.js';
 import { parseMidi } from './midi.js';
-import { validate } from './project.js';
+import { problemText, validate } from './project.js';
 
 /**
  * buildTrack(project, loopFiles) -> {chartMid: Uint8Array, trackJson: string,
@@ -14,7 +14,7 @@ import { validate } from './project.js';
 export function buildTrack(project, loopFiles = new Map()) {
   const problems = validate(project);
   if (problems.length) {
-    const err = new Error(`invalid project: ${problems.map((p) => `${p.path}: ${p.message}`).join('; ')}`);
+    const err = new Error(`invalid project: ${problemText(problems)}`);
     err.problems = problems;
     throw err;
   }

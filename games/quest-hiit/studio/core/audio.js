@@ -11,7 +11,7 @@
 import { DRUM_MODEL } from './drum_model.js';
 import { DRUM } from './gestures.js';
 import { importSong } from './importer.js';
-import { DRUM_CHANNEL, TempoMap, ev, namedTrack } from './midi.js';
+import { DRUM_CHANNEL, TempoMap, clampUs, ev, namedTrack } from './midi.js';
 
 const WIN_SEC = 0.0232;           // STFT window (1024 at 44.1 kHz)
 const HOP_SEC = 0.0058;
@@ -368,7 +368,7 @@ function tempoFor(a) {
   while (a.beats[first] < bar * 0.6 && first + BPB < a.beats.length) first += BPB;
   const lead = a.beats[first];
   const leadBars = Math.max(1, Math.round(lead / bar));
-  const us = (sec) => Math.max(1, Math.min(0xffffff, Math.round(sec * 1e6)));
+  const us = (sec) => clampUs(sec * 1e6);
   const out = [{ tick: 0, us: us(lead / (leadBars * BPB)) }];
   const t0 = leadBars * BPB * PPQ;
   if (a.steady) out.push({ tick: t0, us: us(period) });

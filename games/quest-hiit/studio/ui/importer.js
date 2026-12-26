@@ -1,10 +1,10 @@
 // Import: recordings (WAV, MP3, ...) as a song whose drum sounds are detected
-// (core audio.js, in the render worker), .mid files as a whole song (new project via core importSong) or as a
-// loop (core importLoop -> the project's loop shelf, then stacked into
+// (core audio.js, in the render worker); .mid files as a whole song (a new
+// project) or as a loop (onto the project's loop shelf, then stacked into
 // sections from Arrange). Also the track metadata + license form.
 
+import { LICENSES, LOOP_ROLES, TRACK_ID_RE, encodeWav, importLoop, importSong, isAudioName, isExactAudio, parseMidi } from "./core.js";
 import { h, clear, status, field, select, liveRender } from "./dom.js";
-import { ID_RE } from "./save.js";
 import { RECORDING_RATE, decodeAudio } from "./recording.js";
 
 export const slug = (name) => (name.replace(/\.[^.]*$/, "").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || "track").slice(0, 40);
@@ -14,8 +14,8 @@ export function createImport(store, el, hooks) {
 
   function parse(name, bytes) {
     try {
-      const midi = store.core.parseMidi(bytes);
-      const info = safe(() => store.core.importLoop(midi, { name }));
+      const midi = parseMidi(bytes);
+      const info = safe(() => importLoop(midi));
       return { name, bytes, midi, mode: info && info.bars <= 16 ? "loop" : "song", info, error: null };
     } catch (e) {
       return { name, bytes, midi: null, mode: "song", info: null, error: e.message };
@@ -25,7 +25,7 @@ export function createImport(store, el, hooks) {
   const imp = {
     async addFiles(fileList) {
       for (const f of fileList) {
-        if (store.core.importAudio && store.core.isAudioName(f.name)) {
+        if (isAudioName(f.name)) {
           pending.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()), audio: true, mode: "song", error: null });
           continue;
         }
@@ -44,40 +44,23 @@ export function createImport(store, el, hooks) {
     },
     // Whole song -> a new project. Returns the id.
     asSong(p, id) {
-      id = id || slug(p.name);
-      if (!ID_RE.test(id)) throw new Error("bad id " + id);
+      id = idFor(p, id);
       const file = "loops/" + slug(p.name) + ".mid";
-      const project = store.core.importSong(p.midi, { id, title: p.name.replace(/\.[^.]*$/, ""), file, name: p.name });
-      project.meta = { license: "unknown", credit: "", source_url: "", artist: "", ...(project.meta || {}), id };
-      const loops = new Map([[file, p.bytes]]);
-      // importSong may name the file itself; keep the bytes under that name too.
-      if (project.song?.file && project.song.file !== file) loops.set(project.song.file, p.bytes);
-      else if (!project.song && (project.sections || []).some((s) => s.gesture_source === "song")) project.song = { file };
-      store.open({ id, origin: "new", project, loops });
-      store.dirty = true;
-      drop(p);
-      status(`Imported ${p.name} as ${id}`, "good");
-      hooks.onOpened && hooks.onOpened();
-      return id;
+      const project = importSong(p.midi, { id, title: p.name.replace(/\.[^.]*$/, ""), file });
+      return openImported(p, id, project, [[file, p.bytes]], "");
     },
     // Recording -> a new project that plays over it. Returns the id.
     async asRecording(p, id) {
-      id = id || slug(p.name);
-      if (!ID_RE.test(id)) throw new Error("bad id " + id);
+      id = idFor(p, id);
       status(`Listening to ${p.name}…`);
       const channels = await decodeAudio(p.bytes).catch(() => { throw new Error(`this browser can't decode ${p.name}`); });
-      const exact = store.core.isExactAudio(p.name);
+      const exact = isExactAudio(p.name);
       const audio = `loops/${id}${exact ? p.name.slice(p.name.lastIndexOf(".")).toLowerCase() : ".wav"}`;
       const file = `loops/${id}.mid`;
       const { project, midi, analysis } = await hooks.analyze(channels, RECORDING_RATE, { id, title: p.name.replace(/\.[^.]*$/, ""), file, audio });
-      const bytes = exact ? p.bytes : store.core.encodeWav(channels, RECORDING_RATE);
-      store.open({ id, origin: "new", project, loops: new Map([[file, midi], [audio, bytes]]) });
-      store.dirty = true;
-      drop(p);
+      const bytes = exact ? p.bytes : encodeWav(channels, RECORDING_RATE);
       const n = analysis.onsets.filter((o) => o.kind !== "tone").length;
-      status(`Imported ${p.name} as ${id}: ${n} drum sounds, ${analysis.bpm.toFixed(1)} bpm`, "good");
-      hooks.onOpened && hooks.onOpened();
-      return id;
+      return openImported(p, id, project, [[file, midi], [audio, bytes]], `: ${n} drum sounds, ${analysis.bpm.toFixed(1)} bpm`);
     },
     // Loop -> shelf of the open project. Returns the shelf entry.
     asLoop(p) {
@@ -97,6 +80,15 @@ export function createImport(store, el, hooks) {
     },
     render,
   };
+
+  function openImported(p, id, project, files, found) {
+    store.open({ id, origin: "new", project, loops: new Map(files) });
+    store.dirty = true;
+    drop(p);
+    status(`Imported ${p.name} as ${id}${found}`, "good");
+    hooks.onOpened?.();
+    return id;
+  }
 
   function drop(p) {
     const i = pending.indexOf(p);
@@ -135,12 +127,12 @@ export function createImport(store, el, hooks) {
     const warns = [];
     if (m.license === "CC-BY-4.0" && !m.credit) warns.push("CC-BY-4.0 requires a credit line (author, title, link).");
     if (!m.license || m.license === "unknown") warns.push("License unknown: don't ship or share this track until you know you may.");
-    if (!ID_RE.test(m.id || "")) warns.push("Track id must match ^[a-z0-9_]+$ to save.");
+    if (!TRACK_ID_RE.test(m.id || "")) warns.push("Track id must match ^[a-z0-9_]+$ to save.");
     return h("div",
       field("id", text("id", { id: "meta-id", pattern: "[a-z0-9_]+" }), "folder name under tracks/"),
       field("title", text("title")),
       field("artist", text("artist")),
-      field("license", select(store.core.LICENSES, m.license || "unknown", (v) => store.change((pr) => { pr.meta.license = v; }, { label: "license" }), { id: "meta-license" })),
+      field("license", select(LICENSES, m.license || "unknown", (v) => store.change((pr) => { pr.meta.license = v; }, { label: "license" }), { id: "meta-license" })),
       field("credit", text("credit", { placeholder: "\"Title\" by Author, CC BY 4.0, link" })),
       field("source URL", text("source_url", { type: "url", placeholder: "https://…" })),
       warns.map((w) => h("div.warnbox", w)));
@@ -153,7 +145,7 @@ export function createImport(store, el, hooks) {
     const sec = store.section;
     return h("div.list#shelf", list.length ? list.map((l, i) => h("div.item",
       h("div.name", h("div", l.file.replace(/^loops\//, "")), h("div.sub", [l.bars && l.bars + " bars", l.bpm && Math.round(l.bpm) + " bpm", store.doc.loops.has(l.file) ? "" : "MISSING FILE"].filter(Boolean).join(" · "))),
-      select(store.core.LOOP_ROLES, l.role, (v) => store.change((pr) => { pr.loop_shelf[i].role = v; }, { label: "loop role" })),
+      select(LOOP_ROLES, l.role, (v) => store.change((pr) => { pr.loop_shelf[i].role = v; }, { label: "loop role" })),
       h("button", { title: `Stack into section ${sec + 1}`, on: { click: () => hooks.stackLoop && hooks.stackLoop(l, sec) } }, `+ §${sec + 1}`),
       h("button.danger", { title: "Remove from shelf (sections using it keep it)", on: { click: () => store.change((pr) => { pr.loop_shelf.splice(i, 1); }, { label: "remove loop", structural: true }) } }, "✕"),
     )) : h("div.empty", "No loops yet: import a .mid as Loop."));
@@ -193,6 +185,12 @@ export function createImport(store, el, hooks) {
   store.on("section", render);
   render();
   return imp;
+}
+
+function idFor(p, id) {
+  const out = id || slug(p.name);
+  if (!TRACK_ID_RE.test(out)) throw new Error("bad id " + out);
+  return out;
 }
 
 function safe(fn) { try { return fn(); } catch { return null; } }

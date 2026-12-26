@@ -3,14 +3,14 @@
 // when the arrangement changes (backingKey); edits and tuning re-render only
 // the gesture stem.
 
-import { tempoOf, sectionsOf, endTickOf, ppqOf } from "./core.js";
+import { audioFile, beatsPerBar, encodeWav, ppqOf, tempoOf } from "./core.js";
 import { debounce } from "./dom.js";
 import { decodeAudio } from "./recording.js";
 
-export function backingKey(p, sampleRate, channels) {
+function backingKey(p, sampleRate, channels) {
   return JSON.stringify({
     sr: sampleRate, ch: channels, seed: p.seed, key: p.key, style: p.style || null, ppq: p.ppq, song: p.song || null,
-    lead: p.params?.lead_in_bars ?? null, bpb: p.beats_per_bar || 4,
+    lead: p.params?.lead_in_bars ?? null, bpb: beatsPerBar(p),
     sections: p.sections.map((s) => ({ kind: s.kind, bars: s.bars, bpm: s.bpm, intensity: s.intensity, backing: s.backing })),
   });
 }
@@ -49,7 +49,7 @@ export function createPreview(store, timeline, hooks = {}) {
     waiting.delete(m.id);
     if (w) (m.type === "error" ? w.reject(new Error(m.message)) : w.resolve(m));
   };
-  worker.onerror = (e) => { p.error = e.message || "worker failed"; hooks.onState && hooks.onState(); };
+  worker.onerror = (e) => { p.error = e.message || "worker failed"; hooks.onState?.(); };
   const call = (msg, transfer) => new Promise((resolve, reject) => {
     const id = ++reqId;
     waiting.set(id, { resolve, reject });
@@ -71,7 +71,7 @@ export function createPreview(store, timeline, hooks = {}) {
     if (key === p.key && evKey === p.gesturesFor) return;
     p.rendering = true;
     p.error = null;
-    hooks.onState && hooks.onState();
+    hooks.onState?.();
     try {
       const wasPlaying = p.playing;
       const at = p.position();
@@ -79,7 +79,7 @@ export function createPreview(store, timeline, hooks = {}) {
       if (key !== p.key) {
         const loops = {};
         for (const [f, b] of s.doc.loops) if (f.endsWith(".mid")) loops[f] = b;
-        const audio = s.core.audioFile(s.project);
+        const audio = audioFile(s.project);
         const bytes = audio && s.doc.loops.get(audio);
         if (audio && !bytes) throw new Error(`${audio} is not in this project (recordings are not committed); import the song again`);
         const recording = bytes ? await decodeAudio(bytes, p.sampleRate, p.channels) : null;
@@ -102,7 +102,7 @@ export function createPreview(store, timeline, hooks = {}) {
       p.error = e.message;
     } finally {
       p.rendering = false;
-      hooks.onState && hooks.onState();
+      hooks.onState?.();
     }
   }
   const renderSoon = debounce(() => p.render(), 500);
@@ -135,7 +135,7 @@ export function createPreview(store, timeline, hooks = {}) {
   }
   p.applyGains = () => {
     for (const [k, g] of Object.entries(gains)) if (g) g.gain.value = stemGain(k);
-    hooks.onState && hooks.onState();
+    hooks.onState?.();
   };
 
   function start(fromSec) {
@@ -165,7 +165,7 @@ export function createPreview(store, timeline, hooks = {}) {
     clearInterval(metroTimer);
     metroTimer = setInterval(scheduleMetronome, 50);
     tick();
-    hooks.onState && hooks.onState();
+    hooks.onState?.();
   }
 
   function stopNodes() {
@@ -198,7 +198,7 @@ export function createPreview(store, timeline, hooks = {}) {
     const ctx = p.ctx;
     const tempo = tempoOf(store.build.arrangement);
     const ppq = ppqOf(store.build.arrangement, store.project);
-    const bpb = store.project.beats_per_bar || 4;
+    const bpb = beatsPerBar(store.project);
     const now = p.position();
     const ahead = 0.2;
     let beat = Math.max(metroNext, Math.ceil(tempo.secToTick(now) / ppq - 1e-6));
@@ -232,9 +232,9 @@ export function createPreview(store, timeline, hooks = {}) {
     p.startSec = p.position();
     p.playing = false;
     stopNodes();
-    hooks.onState && hooks.onState();
+    hooks.onState?.();
   };
-  p.stop = () => { p.pause(); p.startSec = 0; timeline.setPlayhead(null); hooks.onState && hooks.onState(); };
+  p.stop = () => { p.pause(); p.startSec = 0; timeline.setPlayhead(null); hooks.onState?.(); };
   p.toggle = () => (p.playing ? p.pause() : p.play());
   p.seek = (sec) => {
     if (p.playing) { stopNodes(); start(sec); } else { p.startSec = sec; timeline.setPlayhead(sec); }
@@ -243,7 +243,7 @@ export function createPreview(store, timeline, hooks = {}) {
     const tempo = tempoOf(store.build?.arrangement);
     p.loop = l ? { start: tempo.tickToSec(l.start), end: tempo.tickToSec(l.end) } : null;
     if (p.playing) { const at = p.position(); stopNodes(); start(at); }
-    hooks.onState && hooks.onState();
+    hooks.onState?.();
   };
   p.setQuality = (sr, ch) => { p.sampleRate = sr; p.channels = ch; p.key = null; p.gesturesFor = null; renderSoon(); };
 
@@ -254,14 +254,8 @@ export function createPreview(store, timeline, hooks = {}) {
   p.backingWav = async () => {
     await p.render();
     if (!p.backing) return null;
-    return store.core.encodeWav(p.backing, p.sampleRate);
+    return encodeWav(p.backing, p.sampleRate);
   };
 
-  p.sectionAt = (sec) => {
-    if (!store.build) return -1;
-    const tick = tempoOf(store.build.arrangement).secToTick(sec);
-    return sectionsOf(store.build.arrangement, store.project).findIndex((s) => tick >= s.start && tick < s.end);
-  };
-  p.endSec = () => (store.build ? tempoOf(store.build.arrangement).tickToSec(endTickOf(store.build.arrangement, store.project)) : 0);
   return p;
 }

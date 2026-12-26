@@ -2,15 +2,14 @@
 // project goes through store.change(), which snapshots for undo and schedules
 // a rebuild (buildTrack) — the timeline, stats and preview listen for "build".
 
+import { DIFFICULTIES, buildTrack, parseMidi } from "./core.js";
 import { debounce } from "./dom.js";
 
 const UNDO_LIMIT = 300;
-export const DIFFS = ["easy", "normal", "hard"];
 
-export function createStore(core) {
+export function createStore() {
   const listeners = new Map();
   const s = {
-    core,
     doc: null,          // {id, origin: "repo"|"user"|"new", project, loops: Map<file, Uint8Array>}
     parsed: new Map(),  // file -> parsed midi (cache)
     build: null,        // buildTrack result
@@ -83,7 +82,7 @@ export function createStore(core) {
       for (const [file, bytes] of s.doc.loops) {
         if (!file.endsWith(".mid")) continue; // a recording
         if (!s.parsed.has(file)) {
-          try { s.parsed.set(file, core.parseMidi(bytes)); } catch (e) { console.warn(file, e); continue; }
+          try { s.parsed.set(file, parseMidi(bytes)); } catch (e) { console.warn(file, e); continue; }
         }
         m.set(file, s.parsed.get(file));
       }
@@ -97,7 +96,7 @@ export function createStore(core) {
       const loops = s.loopFiles();
       s.metaProblems = [];
       try {
-        s.build = core.buildTrack(s.doc.project, loops);
+        s.build = buildTrack(s.doc.project, loops);
         s.buildError = null;
       } catch (e) {
         // Metadata problems (no credit for CC-BY, bad id) shouldn't stop you
@@ -108,7 +107,7 @@ export function createStore(core) {
           s.metaProblems = probs;
           try {
             const p = { ...s.doc.project, meta: { ...s.doc.project.meta, id: "draft", credit: s.doc.project.meta.credit || "(credit missing)" } };
-            s.build = core.buildTrack(p, loops);
+            s.build = buildTrack(p, loops);
             s.buildError = null;
           } catch (e2) { s.buildError = e2.message || String(e2); }
         } else {
@@ -153,7 +152,7 @@ export function createStore(core) {
 
 // Fill anything an older or hand-written studio.json leaves out, so panels
 // never have to guard.
-export function ensureShape(p) {
+function ensureShape(p) {
   p.version = p.version || 1;
   p.meta = { id: "untitled", title: "", artist: "", license: "unknown", credit: "", source_url: "", ...(p.meta || {}) };
   p.ppq = p.ppq || 480;
@@ -169,6 +168,6 @@ export function ensureShape(p) {
   // sectionParams); the Tune panel shows effective values and writes overrides.
   p.params = p.params || {};
   p.edits = p.edits || {};
-  for (const k of DIFFS) p.edits[k] = p.edits[k] || [];
+  for (const k of DIFFICULTIES) p.edits[k] = p.edits[k] || [];
   return p;
 }

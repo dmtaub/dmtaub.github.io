@@ -4,9 +4,9 @@
 //
 //   const a = arrange(project, new Map([["loops/groove.mid", parseMidi(bytes)]]))
 //   a.tempo.tickToSec(a.sectionsTicks[1].start)
-import { DRUM_CHANNEL, META, TempoMap, ev, midiEnd, namedTrack, parseMidi, tempoChanges, timeSignature } from './midi.js';
-import { DRUM } from './gestures.js';
-import { GENERATED_PARTS, beatsPerBar, bpmPair } from './project.js';
+import { DRUM_CHANNEL, META, TempoMap, bpmToUs, clampVel, ev, midiEnd, namedTrack, parseMidi, tempoChanges, timeSignature } from './midi.js';
+import { CRASHES, DRUM, isGestureTrack } from './gestures.js';
+import { GENERATED_PARTS, beatsPerBar, bpmPair, loopIndex } from './project.js';
 import { rng } from './rng.js';
 import { drumPartOnsets, styledParts } from './styles.js';
 import { chord, parseKey } from './theory.js';
@@ -18,7 +18,6 @@ export const PART_CHANNEL = { bass: 0, pad: 1, lead: 2, drums: DRUM_CHANNEL };
 export const PART_PROGRAM = { bass: 38, pad: 89, lead: 81 }; // GM synth bass 1, warm pad, saw lead
 export const ROLE_PROGRAM = { bass: 38, chords: 89, lead: 81, other: 4 };
 const LOOP_CHANNELS = [3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
-const CRASHES = new Set([49, 52, 55, 57]);
 
 const asMidi = (x) => (x && x.tracks ? x : x ? parseMidi(x) : null);
 
@@ -63,10 +62,10 @@ export function arrange(project, loopFiles = new Map()) {
     project.sections.forEach((s, i) => {
       const [a, b] = bpmPair(s);
       const start = sectionsTicks[i].start;
-      if (a === b) tempoEvents.push({ tick: start, us: usOf(a) });
+      if (a === b) tempoEvents.push({ tick: start, us: bpmToUs(a) });
       else {
         const beats = s.bars * bpb;
-        for (let k = 0; k < beats; k++) tempoEvents.push({ tick: start + k * ppq, us: usOf(a + (b - a) * k / Math.max(beats - 1, 1)) });
+        for (let k = 0; k < beats; k++) tempoEvents.push({ tick: start + k * ppq, us: bpmToUs(a + (b - a) * k / Math.max(beats - 1, 1)) });
       }
     });
   }
@@ -95,9 +94,8 @@ export function arrange(project, loopFiles = new Map()) {
       if (!songOnsets) songOnsets = drumOnsets(song, songScale, ppq, bpb);
       return songOnsets.filter((o) => o.tick >= start && o.tick < end);
     }
-    const m = /^loop:(\d+)$/.exec(src);
-    if (m) return loopTracks.onsets.get(`${i}:${m[1]}`) || [];
-    return null;
+    const li = loopIndex(src);
+    return li === null ? null : loopTracks.onsets.get(`${i}:${li}`) || [];
   });
 
   // "drums" keeps the grid's pacing, but only where the generated drum part has a hit
@@ -117,14 +115,12 @@ export function arrange(project, loopFiles = new Map()) {
     onsetsBySection, grooveBySection, crashTicks: [...new Set(crashTicks)], endTick, warnings };
 }
 
-const usOf = (bpm) => Math.max(1, Math.min(0xffffff, Math.round(60000000 / bpm)));
-
 // ---------------- song ----------------
 
 function songTracks(song, scale, opts) {
   const out = [];
   song.tracks.forEach((tr, i) => {
-    if (tr.name.startsWith('G:') || tr.name === 'SECTIONS') return;
+    if (isGestureTrack(tr) || tr.name === 'SECTIONS') return;
     const events = [];
     for (const e of tr.events) {
       if (e.type === 'meta' && (e.meta === META.TEMPO || e.meta === META.TIME_SIGNATURE)) continue;
@@ -141,19 +137,16 @@ function songTracks(song, scale, opts) {
   return out;
 }
 
-const clampVel = (v) => Math.max(1, Math.min(127, Math.round(v)));
-
 /** Drum-like onsets {tick, note, vel}: the drum channel, else the busiest track by beat position. */
 export function drumOnsets(mid, scale, ppq, bpb) {
+  const tracks = mid.tracks.filter((tr) => !isGestureTrack(tr));
   const drums = [];
-  for (const tr of mid.tracks) {
-    if (tr.name.startsWith('G:')) continue;
+  for (const tr of tracks) {
     for (const e of tr.events) if (e.type === 'note' && e.channel === DRUM_CHANNEL) drums.push({ tick: Math.round(e.tick * scale), note: e.note, vel: e.vel });
   }
   if (drums.length) return drums.sort((a, b) => a.tick - b.tick || a.note - b.note);
   let best = [];
-  for (const tr of mid.tracks) {
-    if (tr.name.startsWith('G:')) continue;
+  for (const tr of tracks) {
     const ns = tr.events.filter((e) => e.type === 'note');
     if (new Set(ns.map((n) => n.tick)).size > new Set(best.map((n) => n.tick)).size) best = ns;
   }
@@ -180,13 +173,15 @@ export function pseudoDrums(notes, ppq, bpb) {
 
 // ---------------- loops ----------------
 
+/** The tracks a loop entry plays: one by index, or all when `index` is null. */
+const loopTracksOf = (mid, index) => ((index ?? null) === null ? mid.tracks : [mid.tracks[index]].filter(Boolean));
+
 /** Bars a loop spans: last note end (or end of track) rounded up to whole bars. */
 export function loopBars(mid, trackIndex = null) {
   const [num] = timeSignature(mid);
   const bar = mid.ppq * num;
-  const tracks = trackIndex === null || trackIndex === undefined ? mid.tracks : [mid.tracks[trackIndex]].filter(Boolean);
   let len = 0;
-  for (const tr of tracks) for (const e of tr.events) if (e.type === 'note') len = Math.max(len, e.tick + e.dur);
+  for (const tr of loopTracksOf(mid, trackIndex)) for (const e of tr.events) if (e.type === 'note') len = Math.max(len, e.tick + e.dur);
   if (!len) len = midiEnd(mid);
   return Math.max(1, Math.ceil((len - mid.ppq / 8) / bar));
 }
@@ -219,8 +214,7 @@ function tileLoops(project, sectionsTicks, ppq, bpb, getMidi, warnings) {
       const bars = l.bars || loopBars(mid, tIdx);
       const lenTicks = bars * bar;
       const src = [];
-      const srcTracks = tIdx === null ? mid.tracks : [mid.tracks[tIdx]].filter(Boolean);
-      for (const st of srcTracks) for (const e of st.events) {
+      for (const st of loopTracksOf(mid, tIdx)) for (const e of st.events) {
         if (e.type !== 'note') continue;
         const isDrum = e.channel === DRUM_CHANNEL;
         if (isDrum !== (role === 'drums')) continue;
@@ -250,8 +244,7 @@ function tileLoops(project, sectionsTicks, ppq, bpb, getMidi, warnings) {
 }
 
 function firstProgram(mid, tIdx) {
-  const tracks = tIdx === null ? mid.tracks : [mid.tracks[tIdx]].filter(Boolean);
-  for (const tr of tracks) for (const e of tr.events) if (e.type === 'program') return e.program;
+  for (const tr of loopTracksOf(mid, tIdx)) for (const e of tr.events) if (e.type === 'program') return e.program;
   return null;
 }
 

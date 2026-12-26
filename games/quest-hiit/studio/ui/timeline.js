@@ -3,8 +3,8 @@
 // becomes an Edit in project.edits[difficulty] (store.edit), never a direct
 // change to generated events — those are rebuilt from the project each time.
 
-import { tempoOf, sectionsOf, endTickOf, ppqOf } from "./core.js";
-import { LANES, NAMES, colorOf, isHeld, defaultSound, GESTURE_KEYS, shortName } from "./gestures_ui.js";
+import { ACCENT_VELOCITY, NAMES, endTickOf, isHeld, isStrike, ppqOf, sectionsOf, tempoOf } from "./core.js";
+import { LANES, colorOf, GESTURE_KEYS, shortName } from "./gestures_ui.js";
 
 const GUTTER = 84;
 const RULER = 36;
@@ -23,6 +23,7 @@ export function createTimeline(store, canvas, hooks = {}) {
     follow: true,
     hover: null,
   };
+  const isAccent = (e) => e.vel >= ACCENT_VELOCITY;
   let drag = null;
   let dpr = 1;
   let W = 0, H = 0;
@@ -38,8 +39,8 @@ export function createTimeline(store, canvas, hooks = {}) {
   const snapTick = (tick) => Math.max(0, Math.round(tick / snapTicks()) * snapTicks());
   const events = () => (store.build?.gestures?.[store.diff]) || [];
   const tempo = () => tempoOf(store.build?.arrangement);
-  const sections = () => sectionsOf(store.build?.arrangement, store.project);
-  const endTick = () => endTickOf(store.build?.arrangement, store.project);
+  const sections = () => sectionsOf(store.build?.arrangement);
+  const endTick = () => endTickOf(store.build?.arrangement);
 
   function resize() {
     const r = canvas.parentElement.getBoundingClientRect();
@@ -135,7 +136,7 @@ export function createTimeline(store, canvas, hooks = {}) {
       const lane = e.gesture;
       if (lane < 0 || lane >= LANES) continue;
       const x = xOf(e.tick), cy = yOf(lane) + lh / 2;
-      const acc = (e.vel || 0) >= 100;
+      const acc = isAccent(e);
       const col = colorOf(lane);
       ctx.fillStyle = col;
       ctx.strokeStyle = col;
@@ -146,7 +147,7 @@ export function createTimeline(store, canvas, hooks = {}) {
       }
       const rr = acc ? r * 1.25 : r * 0.9;
       ctx.beginPath();
-      if (lane <= 5) ctx.arc(x, cy, rr, 0, Math.PI * 2);
+      if (isStrike(lane)) ctx.arc(x, cy, rr, 0, Math.PI * 2);
       else { ctx.moveTo(x, cy - rr); ctx.lineTo(x + rr, cy); ctx.lineTo(x, cy + rr); ctx.lineTo(x - rr, cy); ctx.closePath(); }
       ctx.fill();
       if (acc) { ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke(); }
@@ -235,9 +236,7 @@ export function createTimeline(store, canvas, hooks = {}) {
       if (events().some((e) => e.tick === tick && e.gesture === gesture)) return;
       const edit = { op: "add", tick, gesture };
       if (opts.accent) edit.accent = true;
-      // sound + hold length: core fills them in (gestures.js defaultSound / defaultLength)
-      if (store.core.isFake) Object.assign(edit, { sound: defaultSound(gesture), dur: isHeld(gesture) ? ppq() : 0 });
-      store.edit(edit, "add " + NAMES[gesture]);
+      store.edit(edit, "add " + NAMES[gesture]);  // core fills in the sound and hold length
       t.sel = { tick, gesture };
     },
     remove(e = findSel()) {
@@ -261,7 +260,7 @@ export function createTimeline(store, canvas, hooks = {}) {
     },
     toggleAccent(e = findSel()) {
       if (!e) return;
-      store.edit({ op: "change", tick: e.tick, gesture: e.gesture, accent: !((e.vel || 0) >= 100) }, "accent");
+      store.edit({ op: "change", tick: e.tick, gesture: e.gesture, accent: !isAccent(e) }, "accent");
     },
     selected: findSel,
     select,
@@ -402,7 +401,6 @@ export function createTimeline(store, canvas, hooks = {}) {
     reveal(tick) { t.scroll = Math.max(0, tick - ppq()); draw(); },
     // Test/automation hooks: canvas coordinates for a tick+lane.
     coords(tick, lane) { return { x: xOf(tick), y: yOf(lane) + laneH() / 2 }; },
-    snapTicks,
     fit() {
       const end = endTick();
       if (end > 0) t.pxPerBeat = Math.max(2, (W - GUTTER - 10) / (end / ppq()));

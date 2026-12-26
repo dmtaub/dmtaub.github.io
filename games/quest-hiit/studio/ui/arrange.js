@@ -2,6 +2,7 @@
 // reorder, add / duplicate / remove) and, for the selected section, its
 // backing (generated parts + stacked loops) and gesture source.
 
+import { GENERATED_PARTS, LOOP_ROLES, SECTION_KINDS, loopIndex, newSection } from "./core.js";
 import { h, clear, select, numberInput, field, liveRender } from "./dom.js";
 
 export function parseBpm(text) {
@@ -18,7 +19,7 @@ export function createArrange(store, el, hooks = {}) {
     add(after = store.section) {
       const prev = store.project.sections[after];
       store.change((p) => {
-        const s = store.core.newSection({ bpm: Array.isArray(prev?.bpm) ? prev.bpm[1] : prev?.bpm ?? 120 });
+        const s = newSection({ bpm: Array.isArray(prev?.bpm) ? prev.bpm[1] : prev?.bpm ?? 120 });
         p.sections.splice(after + 1, 0, s);
       }, { label: "add section", structural: true, immediate: true });
       store.setSection(after + 1);
@@ -63,7 +64,7 @@ export function createArrange(store, el, hooks = {}) {
     },
     h("span.grip", { title: "Drag to reorder" }, "⋮⋮"),
     h("span.muted", String(i + 1)),
-    select(store.core.KINDS, s.kind, (v) => setSec(i, (x) => { x.kind = v; })),
+    select(SECTION_KINDS, s.kind, (v) => setSec(i, (x) => { x.kind = v; })),
     numberInput(s.bars, (v) => v >= 1 && setSec(i, (x) => { x.bars = Math.round(v); }), { min: 1, max: 512, title: "bars" }),
     h("input", { type: "text", value: bpmText(s.bpm), title: "bpm, or start-end for a ramp", on: { change: (ev) => { const b = parseBpm(ev.target.value); if (b) setSec(i, (x) => { x.bpm = b; }); else ev.target.value = bpmText(s.bpm); } } }),
     numberInput(s.intensity ?? 0.5, (v) => v !== null && setSec(i, (x) => { x.intensity = Math.max(0, Math.min(1, v)); }), { min: 0, max: 1, step: 0.05, title: "intensity 0..1" }),
@@ -74,7 +75,6 @@ export function createArrange(store, el, hooks = {}) {
   function detail(i) {
     const s = store.project.sections[i];
     if (!s) return null;
-    const parts = store.core.GENERATED_PARTS;
     const loops = s.backing.loops;
     const shelf = store.project.loop_shelf || [];
     const files = [...new Set([...shelf.map((l) => l.file), ...store.doc.loops.keys(), ...loops.map((l) => l.file)])];
@@ -83,7 +83,7 @@ export function createArrange(store, el, hooks = {}) {
     const setLoop = (j, fn) => setSec(i, (x) => fn(x.backing.loops[j]));
     return h("div",
       h("h3", `Section ${i + 1} · ${s.kind}`),
-      field("generated", h("span.checks", parts.map((part) => h("label",
+      field("generated", h("span.checks", GENERATED_PARTS.map((part) => h("label",
         h("input", { type: "checkbox", checked: s.backing.generated.includes(part), on: { change: (ev) => setSec(i, (x) => {
           x.backing.generated = ev.target.checked ? [...new Set([...x.backing.generated, part])] : x.backing.generated.filter((g) => g !== part);
         }) } }), " " + part)))),
@@ -96,15 +96,15 @@ export function createArrange(store, el, hooks = {}) {
         h("div.item.sub", h("span", "file"), h("span", "role"), h("span", "track"), h("span", "transp"), h("span", "gain"), h("span", "")),
         ...loops.map((l, j) => h("div.item",
           h("span.name", { title: l.file }, l.file.replace(/^loops\//, "") + (store.doc.loops.has(l.file) ? "" : " (missing)")),
-          select(store.core.LOOP_ROLES, l.role || "other", (v) => setLoop(j, (x) => { x.role = v; })),
+          select(LOOP_ROLES, l.role || "other", (v) => setLoop(j, (x) => { x.role = v; })),
           numberInput(l.track ?? 0, (v) => setLoop(j, (x) => { x.track = Math.max(0, Math.round(v || 0)); }), { min: 0, title: "MIDI track index in the file" }),
           numberInput(l.transpose ?? 0, (v) => setLoop(j, (x) => { x.transpose = Math.round(v || 0); }), { min: -24, max: 24, title: "semitones" }),
           numberInput(l.gain ?? 1, (v) => setLoop(j, (x) => { x.gain = Math.max(0, v ?? 1); }), { min: 0, max: 2, step: 0.1 }),
           h("button.danger", { title: "Remove from this section", on: { click: () => store.change((p) => {
             const sec = p.sections[i];
             sec.backing.loops.splice(j, 1);
-            const m = /^loop:(\d+)$/.exec(sec.gesture_source);
-            if (m && Number(m[1]) >= j) sec.gesture_source = Number(m[1]) === j ? "generated" : `loop:${Number(m[1]) - 1}`;
+            const from = loopIndex(sec.gesture_source);
+            if (from !== null && from >= j) sec.gesture_source = from === j ? "generated" : `loop:${from - 1}`;
           }, { label: "unstack loop", structural: true }) } }, "✕")))] : h("div.empty", "no loops in this section")),
       h("div.muted", { style: { fontSize: "11px", marginTop: "6px" } }, "Edits are pinned to ticks: reordering or resizing sections doesn't carry hand edits along."));
   }

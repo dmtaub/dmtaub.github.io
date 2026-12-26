@@ -5,11 +5,10 @@
 // loops), then G:easy, G:normal, G:hard (channel = gesture, note = drum sound,
 // velocity >= 100 accent, length = hold).
 import { META, TempoMap, ev, midiEnd, namedTrack, parseMidi, timeSignature, trackEnd, writeMidi } from './midi.js';
-import { DIFFICULTIES, GESTURE_COUNT } from './gestures.js';
+import { DIFFICULTIES, GESTURE_COUNT, GESTURE_PREFIX, isGestureTrack } from './gestures.js';
 import { drumsInBacking } from './project.js';
 
 export const SECTIONS_TRACK = 'SECTIONS';
-export const GESTURE_PREFIX = 'G:';
 
 /** The chart as a MIDI object (before encoding). */
 export function chartMidi(project, arrangement, gestures) {
@@ -102,7 +101,7 @@ export function readChart(bytes) {
         const inten = parts.length > 1 ? Number(parts[1]) : 0.5;
         sections.push({ tick: e.tick, kind: parts[0], intensity: Number.isFinite(inten) ? inten : 0.5 });
       }
-    } else if (tr.name.startsWith(GESTURE_PREFIX)) {
+    } else if (isGestureTrack(tr)) {
       const d = tr.name.slice(GESTURE_PREFIX.length).trim();
       gestures[d] = tr.events.filter((e) => e.type === 'note' && e.channel < GESTURE_COUNT)
         .map((e) => ({ tick: e.tick, dur: e.dur, gesture: e.channel, sound: e.note, vel: e.vel, locked: false }))

@@ -11,8 +11,12 @@ export const REST_BEHAVIORS = Object.freeze(['steps', 'light_strikes', 'none']);
 export const CURVES = Object.freeze(['flat', 'ramp', 'pyramid']);
 export const EDIT_OPS = Object.freeze(['add', 'remove', 'move', 'change']);
 
-/** Where a recording may live. Not MP3/AAC: see core/audio.js importAudio. */
-export const AUDIO_FILE_RE = /^loops\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.(wav|ogg|flac)$/;
+/** Track folder names the dev server and the UI accept. */
+export const TRACK_ID_RE = /^[a-z0-9_]+$/;
+/** Files a project may keep in loops/: MIDI and recordings. */
+export const LOOP_FILE_RE = /^loops\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.(mid|wav|ogg|flac)$/;
+/** Recordings only. Not MP3/AAC: see core/audio.js importAudio. */
+const isAudioFile = (f) => LOOP_FILE_RE.test(f) && !f.endsWith('.mid');
 
 const ALL_GROUPS = [...GROUP_NAMES];
 
@@ -77,15 +81,12 @@ export function newProject(opts = {}) {
   };
 }
 
+/** SectionParams layers merged, later ones winning; `mix` merges per group. */
+const mergeSection = (...layers) => ({ ...Object.assign({}, ...layers), mix: Object.assign({}, ...layers.map((l) => l.mix)) });
+
 /** Effective SectionParams for section `i`: defaults <- params.defaults <- section.params. */
 export function sectionParams(project, i) {
-  const base = defaults.section;
-  const wd = project.params?.defaults || {};
-  const sp = project.sections[i]?.params || {};
-  return {
-    ...base, ...wd, ...sp,
-    mix: { ...base.mix, ...(wd.mix || {}), ...(sp.mix || {}) },
-  };
+  return mergeSection(defaults.section, project.params?.defaults || {}, project.sections[i]?.params || {});
 }
 
 /** Effective WorkoutParams (difficulty entries merged per level). */
@@ -98,11 +99,17 @@ export function workoutParams(project) {
     ease_in_bars: p.ease_in_bars ?? defaults.workout.ease_in_bars,
     curve: p.curve ?? defaults.workout.curve,
     difficulty: diff,
-    defaults: { ...defaults.section, ...(p.defaults || {}), mix: { ...defaults.section.mix, ...(p.defaults?.mix || {}) } },
+    defaults: mergeSection(defaults.section, p.defaults || {}),
   };
 }
 
-export function beatsPerBar(project) { return project.beats_per_bar || 4; }
+export const beatsPerBar = (project) => project.beats_per_bar || 4;
+
+/** The <i> of a "loop:<i>" gesture source, else null. */
+export function loopIndex(source) {
+  const m = /^loop:(\d+)$/.exec(source || '');
+  return m && Number(m[1]);
+}
 
 /** [start, end] bpm of a section. */
 export function bpmPair(section) {
@@ -121,16 +128,19 @@ export function referencedFiles(project) {
 /** The recording this project plays over (relative to the track folder), or null. */
 export const audioFile = (project) => project.song?.audio || null;
 
-/** Do the gestures' own drum sounds also play in the backing (kept drums, a drum loop, the generated drum part, a recording)? */
+/** Do the gestures' own drum sounds also play in the backing? (Kept drums, a drum loop, the generated drums or a recording.) */
 export function drumsInBacking(project) {
   const song = project.song;
   if (song && (song.audio || (!song.strip_drums && song.gesture_from === 'drums'))) return true;
   return (project.sections || []).some((s) => {
     if (s.gesture_source === 'drums') return (s.backing?.generated ?? (song ? [] : GENERATED_PARTS)).includes('drums');
-    const m = /^loop:(\d+)$/.exec(s.gesture_source || '');
-    return !!m && s.backing?.loops?.[Number(m[1])]?.role === 'drums';
+    const li = loopIndex(s.gesture_source);
+    return li !== null && s.backing?.loops?.[li]?.role === 'drums';
   });
 }
+
+/** validate() results on one line. */
+export const problemText = (problems) => problems.map((p) => `${p.path}: ${p.message}`).join('; ');
 
 /** Problems with a project: [{path, message}] (empty = valid). */
 export function validate(project) {
@@ -149,7 +159,7 @@ export function validate(project) {
     bad('key', '"<root> <mode>", e.g. "A minor"');
   }
   if (project.style !== undefined && !STYLE_NAMES.includes(project.style)) bad('style', `one of ${STYLE_NAMES.join(', ')}, or leave it out`);
-  if (project.song?.audio && !AUDIO_FILE_RE.test(project.song.audio)) bad('song.audio', 'loops/<name>.wav, .ogg or .flac');
+  if (project.song?.audio && !isAudioFile(project.song.audio)) bad('song.audio', 'loops/<name>.wav, .ogg or .flac');
   if (!Array.isArray(project.sections) || !project.sections.length) bad('sections', 'at least one section');
   (project.sections || []).forEach((s, i) => {
     const p = `sections[${i}]`;
@@ -164,9 +174,9 @@ export function validate(project) {
       if (l.role && !LOOP_ROLES.includes(l.role)) bad(`${p}.backing.loops[${j}].role`, `one of ${LOOP_ROLES.join(', ')}`);
     });
     const src = s.gesture_source || 'generated';
-    const mm = /^loop:(\d+)$/.exec(src);
-    if (mm) {
-      if (!(s.backing?.loops || [])[Number(mm[1])]) bad(`${p}.gesture_source`, `no loop ${mm[1]} in this section`);
+    const li = loopIndex(src);
+    if (li !== null) {
+      if (!s.backing?.loops?.[li]) bad(`${p}.gesture_source`, `no loop ${li} in this section`);
     } else if (src === 'song') {
       if (!project.song?.file) bad(`${p}.gesture_source`, '"song" needs project.song.file');
     } else if (!['generated', 'drums'].includes(src)) bad(`${p}.gesture_source`, 'generated | drums | loop:<index> | song');

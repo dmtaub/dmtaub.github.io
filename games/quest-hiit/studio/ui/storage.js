@@ -5,6 +5,8 @@
 //   user:  IndexedDB in this browser (always available; the only writable
 //          store on a static deploy).
 
+import { audioFile, referencedFiles } from "./core.js";
+
 const base = () => new URL("../", location.href);
 const apiUrl = (p = "") => new URL("api/tracks" + p, base()).href;
 const staticUrl = (p) => new URL("tracks/" + p, base()).href;
@@ -41,18 +43,17 @@ async function getBytes(id, file) {
   return new Uint8Array(await r.arrayBuffer());
 }
 
-export function referencedLoops(project) {
-  const set = new Set();
-  for (const s of project.sections || []) for (const l of s.backing?.loops || []) if (l.file) set.add(l.file);
-  for (const l of project.loop_shelf || []) if (l.file) set.add(l.file);
-  return [...set];
+/** Every file the project needs or keeps on its shelf: MIDI, loops, the recording. */
+export function projectFiles(project) {
+  const files = [...referencedFiles(project), audioFile(project), ...(project.loop_shelf || []).map((l) => l.file)];
+  return [...new Set(files.filter(Boolean))];
 }
 
 // -> {project, loops: Map}
 export async function loadRepo(id, listing) {
   const text = new TextDecoder().decode(await getBytes(id, "studio.json"));
   const project = JSON.parse(text);
-  const files = new Set([...referencedLoops(project), ...(project.song?.file ? [project.song.file] : []), ...(project.song?.audio ? [project.song.audio] : []), ...((listing && listing.loops) || [])]);
+  const files = new Set([...projectFiles(project), ...(listing?.loops || [])]);
   const loops = new Map();
   for (const f of files) {
     try { loops.set(f, await getBytes(id, f)); } catch (e) { console.warn(e.message); }
@@ -131,8 +132,4 @@ export async function saveUser(id, project, loops) {
 
 export async function deleteUser(id) {
   await tx("readwrite", (st) => st.delete(id));
-}
-
-export async function userExists(id) {
-  return !!(await tx("readonly", (st) => st.get(id)));
 }

@@ -21,6 +21,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { LOOP_FILE_RE, TRACK_ID_RE } from "./core/project.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -68,14 +69,12 @@ const MIME = {
   ".zip": "application/zip",
 };
 
-export const ID_RE = /^[a-z0-9_]+$/;
-const LOOP_RE = /^loops\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.(mid|wav|ogg|flac)$/;
 const FIXED_FILES = new Set(["studio.json", "track.json", "chart.mid", "backing.wav"]);
 const MAGIC = { ".mid": ["MThd", "MIDI"], ".wav": ["RIFF", "WAV"], ".ogg": ["OggS", "Ogg"], ".flac": ["fLaC", "FLAC"] };
 const MAX_BODY = 128 * 1024 * 1024;
 
-export function allowedFile(file) {
-  return FIXED_FILES.has(file) || (LOOP_RE.test(file) && !file.includes(".."));
+function allowedFile(file) {
+  return FIXED_FILES.has(file) || (LOOP_FILE_RE.test(file) && !file.includes(".."));
 }
 
 function send(res, status, body, type = "text/plain; charset=utf-8", extra = {}) {
@@ -83,6 +82,14 @@ function send(res, status, body, type = "text/plain; charset=utf-8", extra = {})
   res.end(body);
 }
 const json = (res, status, obj) => send(res, status, JSON.stringify(obj), MIME[".json"]);
+
+const typeOf = (p) => MIME[path.extname(p).toLowerCase()] || "application/octet-stream";
+
+function sendFile(req, res, p, size) {
+  res.writeHead(200, { "Content-Type": typeOf(p), "Content-Length": size, "Cache-Control": "no-cache" });
+  if (req.method === "HEAD") return res.end();
+  fs.createReadStream(p).pipe(res);
+}
 
 // Serve a file from under `base`; refuses anything that resolves outside it.
 async function serveStatic(req, res, base, rel) {
@@ -101,31 +108,25 @@ async function serveStatic(req, res, base, rel) {
   } catch {
     return send(res, 404, "not found");
   }
-  res.writeHead(200, {
-    "Content-Type": MIME[path.extname(p).toLowerCase()] || "application/octet-stream",
-    "Content-Length": st.size,
-    "Cache-Control": "no-cache",
-  });
-  if (req.method === "HEAD") return res.end();
-  fs.createReadStream(p).pipe(res);
+  sendFile(req, res, p, st.size);
 }
 
 async function readJson(p) {
   try { return JSON.parse(await fsp.readFile(p, "utf8")); } catch { return null; }
 }
 
-export async function listTracks(tracksDir) {
+async function listTracks(tracksDir) {
   let names = [];
   try { names = await fsp.readdir(tracksDir, { withFileTypes: true }); } catch { return []; }
   const out = [];
   for (const d of names) {
-    if (!d.isDirectory() || !ID_RE.test(d.name)) continue;
+    if (!d.isDirectory() || !TRACK_ID_RE.test(d.name)) continue;
     const dir = path.join(tracksDir, d.name);
     const studio = await readJson(path.join(dir, "studio.json"));
     const track = await readJson(path.join(dir, "track.json"));
     if (!studio && !track) continue;
     let loops = [];
-    try { loops = (await fsp.readdir(path.join(dir, "loops"))).filter((f) => LOOP_RE.test("loops/" + f)).map((f) => "loops/" + f); } catch {}
+    try { loops = (await fsp.readdir(path.join(dir, "loops"))).filter((f) => LOOP_FILE_RE.test("loops/" + f)).map((f) => "loops/" + f); } catch {}
     const meta = (studio && studio.meta) || {};
     out.push({
       id: d.name,
@@ -163,7 +164,7 @@ async function handleApi(req, res, opts, rest) {
   if (!m) return json(res, 404, { error: "not found" });
   const id = m[1];
   const file = decodeURIComponent(m[2]);
-  if (!ID_RE.test(id)) return json(res, 400, { error: "bad id (want ^[a-z0-9_]+$)" });
+  if (!TRACK_ID_RE.test(id)) return json(res, 400, { error: "bad id (want ^[a-z0-9_]+$)" });
   if (!allowedFile(file)) return json(res, 400, { error: "file not allowed: " + file });
   const dir = path.join(opts.tracksDir, id);
   const target = path.resolve(dir, file);
@@ -171,10 +172,7 @@ async function handleApi(req, res, opts, rest) {
 
   if (req.method === "GET" || req.method === "HEAD") {
     try {
-      const st = await fsp.stat(target);
-      res.writeHead(200, { "Content-Type": MIME[path.extname(target)] || "application/octet-stream", "Content-Length": st.size, "Cache-Control": "no-cache" });
-      if (req.method === "HEAD") return res.end();
-      return fs.createReadStream(target).pipe(res);
+      return sendFile(req, res, target, (await fsp.stat(target)).size);
     } catch {
       return json(res, 404, { error: "not found" });
     }
@@ -196,7 +194,7 @@ async function handleApi(req, res, opts, rest) {
   return send(res, 405, "method not allowed");
 }
 
-export function createServer(opts) {
+function createServer(opts) {
   return http.createServer(async (req, res) => {
     try {
       const url = req.url.split("?")[0];
