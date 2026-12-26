@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Track Studio · HIIT Wave</title>
+<link rel="stylesheet" href="css/studio.css">
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <span class="brand">Track Studio</span>
+    <span id="doc-title" class="doc-title">no project</span>
+    <span id="doc-origin" class="badge"></span>
+    <span id="dirty" class="dirty" title="Unsaved changes"></span>
+    <button id="btn-undo" title="Undo (Ctrl+Z)">↶</button>
+    <button id="btn-redo" title="Redo (Ctrl+Shift+Z / Ctrl+Y)">↷</button>
+    <span class="spacer"></span>
+    <span id="status" class="status"></span>
+    <button id="btn-save" class="primary" title="Save (Ctrl+S): to quest-hiit/tracks/ via the dev server, else to this browser">Save</button>
+    <button id="btn-zip" title="Download the track folder as a zip">Zip</button>
+    <button id="btn-play" class="accent" title="Play in game (P), in a split pane">▶ Game</button>
+    <button id="btn-play-win" title="Play in game in a separate window">⧉</button>
+  </header>
+
+  <div id="main">
+    <aside id="side">
+      <nav id="tabs">
+        <button data-tab="library" title="Alt+1">Library</button>
+        <button data-tab="import" title="Alt+2">Import</button>
+        <button data-tab="arrange" title="Alt+3">Arrange</button>
+        <button data-tab="tune" title="Alt+4">Tune</button>
+        <button data-tab="help" title="Alt+5 / ?">Keys</button>
+      </nav>
+      <div id="panels">
+        <section class="panel" data-panel="library"></section>
+        <section class="panel" data-panel="import"></section>
+        <section class="panel" data-panel="arrange"></section>
+        <section class="panel" data-panel="tune"></section>
+        <section class="panel" data-panel="help"></section>
+      </div>
+    </aside>
+
+    <section id="work">
+      <div id="toolbar">
+        <span class="seg" id="diff-tabs">
+          <button data-diff="easy">Easy</button><button data-diff="normal">Normal</button><button data-diff="hard">Hard</button>
+        </span>
+        <label class="mini">snap
+          <select id="snap"><option value="1">1/4</option><option value="2">1/8</option><option value="4" selected>1/16</option></select>
+        </label>
+        <span class="seg">
+          <button id="zoom-out" title="Zoom out (-, Ctrl+wheel)">−</button><button id="zoom-fit" title="Fit whole track">fit</button><button id="zoom-in" title="Zoom in (+)">+</button>
+        </span>
+        <span id="sel-info" class="sel-info">click a lane to add · drag to move</span>
+        <span class="spacer"></span>
+        <span id="edit-count" class="muted"></span>
+        <button id="btn-clear-section" title="Remove every edit (this difficulty) inside the selected section">Clear section edits</button>
+      </div>
+      <div id="timeline-wrap"><canvas id="timeline" tabindex="0" aria-label="Gesture timeline"></canvas></div>
+      <div id="transport">
+        <button id="tp-play" class="primary" title="Play / pause (Space)">▶</button>
+        <button id="tp-stop" title="Stop, back to start (Home)">■</button>
+        <span id="tp-time" class="time">0:00.0</span>
+        <span class="seg stems">
+          <span class="stem">backing <button data-stem="backing" data-act="mute" title="Mute backing">M</button><button data-stem="backing" data-act="solo" title="Solo backing">S</button></span>
+          <span class="stem">gestures <button data-stem="gestures" data-act="mute" title="Mute gesture sounds">M</button><button data-stem="gestures" data-act="solo" title="Solo gesture sounds">S</button></span>
+        </span>
+        <button id="tp-metro" title="Metronome (K)">♩ click</button>
+        <button id="tp-loop" title="Loop: Shift-drag on the ruler to set; click to clear (L = loop selected section)">⟲ loop</button>
+        <label class="mini">quality
+          <select id="tp-quality"><option value="22050:1" selected>22k mono</option><option value="44100:1">44k mono</option><option value="44100:2">44k stereo</option></select>
+        </label>
+        <span id="tp-render" class="muted"></span>
+        <span class="spacer"></span>
+        <span id="tp-stats" class="muted"></span>
+      </div>
+      <div id="game-pane" hidden>
+        <div class="game-bar">
+          <span id="game-status" class="play-status">Starting the game…</span>
+          <span class="spacer"></span>
+          <button id="game-resend" title="Send the current track again and restart">Restart with current</button>
+          <button id="game-close" title="Close the game">✕</button>
+        </div>
+        <div class="game-body">
+          <div id="game-host"></div>
+          <div id="game-record" class="record"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+<script type="module" src="ui/app.js"></script>
+</body>
+</html>

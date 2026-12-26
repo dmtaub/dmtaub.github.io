@@ -1,0 +1,25 @@
+{
+  "id": "harbor_lights",
+  "title": "Harbor Lights",
+  "artist": "HIIT Wave",
+  "level": 1,
+  "source": "generated",
+  "preview_start_sec": 34.925,
+  "difficulties": [
+    "easy",
+    "normal",
+    "hard"
+  ],
+  "length_sec": 362.995,
+  "bpm_min": 104,
+  "bpm_max": 124,
+  "event_counts": {
+    "easy": 347,
+    "normal": 482,
+    "hard": 666
+  },
+  "license": "own",
+  "credit": "",
+  "source_url": "",
+  "drums_in_backing": true
+}

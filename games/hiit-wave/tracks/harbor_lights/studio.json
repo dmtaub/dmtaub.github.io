@@ -1,0 +1,278 @@
+{
+  "version": 1,
+  "meta": {
+    "id": "harbor_lights",
+    "title": "Harbor Lights",
+    "artist": "HIIT Wave",
+    "level": 1,
+    "license": "own",
+    "credit": "",
+    "source_url": ""
+  },
+  "seed": 3107,
+  "ppq": 480,
+  "key": "F major",
+  "style": "house",
+  "sections": [
+    {
+      "kind": "warmup",
+      "bars": 16,
+      "bpm": [
+        106,
+        114
+      ],
+      "intensity": 0.3,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "drums",
+      "params": {
+        "density": 0.3,
+        "mix": {
+          "straight": 1,
+          "hook": 0,
+          "uppercut": 0,
+          "block": 0,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    },
+    {
+      "kind": "work",
+      "bars": 24,
+      "bpm": 116,
+      "intensity": 0.45,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "drums",
+      "params": {
+        "density": 0.45,
+        "mix": {
+          "straight": 1,
+          "hook": 0.7,
+          "uppercut": 0,
+          "block": 0,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    },
+    {
+      "kind": "rest",
+      "bars": 8,
+      "bpm": 112,
+      "intensity": 0.2,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "generated",
+      "params": {
+        "density": 0.2,
+        "mix": {
+          "straight": 0,
+          "hook": 0,
+          "uppercut": 0,
+          "block": 0,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    },
+    {
+      "kind": "work",
+      "bars": 32,
+      "bpm": 118,
+      "intensity": 0.55,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "drums",
+      "params": {
+        "density": 0.55,
+        "mix": {
+          "straight": 1,
+          "hook": 0.7,
+          "uppercut": 0,
+          "block": 1,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    },
+    {
+      "kind": "rest",
+      "bars": 8,
+      "bpm": 112,
+      "intensity": 0.2,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "generated",
+      "params": {
+        "density": 0.2,
+        "mix": {
+          "straight": 0,
+          "hook": 0,
+          "uppercut": 0,
+          "block": 0,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    },
+    {
+      "kind": "work",
+      "bars": 32,
+      "bpm": 120,
+      "intensity": 0.65,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "drums",
+      "params": {
+        "density": 0.65,
+        "mix": {
+          "straight": 1,
+          "hook": 0.7,
+          "uppercut": 0,
+          "block": 1,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    },
+    {
+      "kind": "rest",
+      "bars": 8,
+      "bpm": 112,
+      "intensity": 0.2,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "generated",
+      "params": {
+        "density": 0.2,
+        "mix": {
+          "straight": 0,
+          "hook": 0,
+          "uppercut": 0,
+          "block": 0,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    },
+    {
+      "kind": "work",
+      "bars": 32,
+      "bpm": [
+        120,
+        124
+      ],
+      "intensity": 0.7,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "drums",
+      "params": {
+        "density": 0.7,
+        "mix": {
+          "straight": 1,
+          "hook": 0.7,
+          "uppercut": 1,
+          "block": 1,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    },
+    {
+      "kind": "cooldown",
+      "bars": 16,
+      "bpm": [
+        116,
+        104
+      ],
+      "intensity": 0.25,
+      "backing": {
+        "generated": [
+          "bass",
+          "pad",
+          "lead",
+          "drums"
+        ],
+        "loops": []
+      },
+      "gesture_source": "drums",
+      "params": {
+        "density": 0.25,
+        "mix": {
+          "straight": 1,
+          "hook": 0,
+          "uppercut": 0,
+          "block": 0,
+          "step": 1,
+          "duck": 0
+        }
+      }
+    }
+  ],
+  "params": {
+    "defaults": {}
+  },
+  "edits": {
+    "easy": [],
+    "normal": [],
+    "hard": []
+  }
+}
