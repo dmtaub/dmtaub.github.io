@@ -23,6 +23,13 @@
       "src": "https://github.com/dmtaub/3d-fun"
     },
     {
+      "id": "otherwalk",
+      "name": "OTHERWALK",
+      "desc": "LOCATION / GPS",
+      "href": "https://otherwalk.net/",
+      "locked": false
+    },
+    {
       "id": "orca",
       "name": "ORCA",
       "desc": "DEEP SEA / WASM",
