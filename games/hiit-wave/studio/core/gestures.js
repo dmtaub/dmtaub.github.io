@@ -50,6 +50,7 @@ export const DUCK_HOLD_BEATS = 1;
 export const BLOCK_HOLD_BEATS = 0.5;
 
 export const isStrike = (g) => g >= 0 && g <= G.UPPERCUT_R;
+export const isStraight = (g) => g === G.STRAIGHT_L || g === G.STRAIGHT_R;
 export const isBlock = (g) => g >= G.BLOCK_HIGH && g <= G.BLOCK_RIGHT;
 export const isStep = (g) => g >= G.STEP_LEFT && g <= G.STEP_CENTER;
 export const isBody = (g) => g >= G.STEP_LEFT && g <= G.DUCK;

@@ -74,6 +74,12 @@ export function createTune(store, el, hooks = {}) {
       field("density ×", slider(d.density_scale ?? 1, (v) => set("density_scale", v, true), { min: 0, max: 2, step: 0.05 })),
       field("same hand ≥", numberInput(d.same_hand_min_sec, (v) => v !== null && set("same_hand_min_sec", v), { min: 0, max: 2, step: 0.01 }), "seconds between strikes of one hand"),
       field("any event ≥", numberInput(d.any_event_min_sec, (v) => v !== null && set("any_event_min_sec", v), { min: 0, max: 2, step: 0.01 }), "seconds between any two gestures"),
+      field("around hooks ≈", numberInput(d.hook_gap_sec, (v) => v !== null && set("hook_gap_sec", v), { min: 0, max: 2, step: 0.01 }), "comfortable seconds from a hook or uppercut to the strikes next to it"),
+      field("around hooks ≥", numberInput(d.hook_min_sec, (v) => v !== null && set("hook_min_sec", v), { min: 0, max: 2, step: 0.01 }), "the least, in short runs of fast songs"),
+      field("quick straights", numberInput(d.combo_max, (v) => v !== null && set("combo_max", Math.max(1, Math.round(v))), { min: 1, max: 16, step: 1 }), "in a row before a gap"),
+      field("combo gap ≤", numberInput(d.combo_rest_sec, (v) => v !== null && set("combo_rest_sec", v), { min: 0, max: 2, step: 0.01 }), "the gap after quick straights is a beat, or this if a beat is longer"),
+      field("around ducks ≥", numberInput(d.duck_buffer_sec, (v) => v !== null && set("duck_buffer_sec", v), { min: 0, max: 2, step: 0.01 }), "seconds free before and after a duck (twice that after an uppercut)"),
+      field("duck to uppercut ≥", numberInput(d.duck_rise_sec, (v) => v !== null && set("duck_rise_sec", v), { min: 0, max: 2, step: 0.01 }), "seconds from a duck to an uppercut after it"),
       field("allow", h("span.checks", GROUP_NAMES.map((g) => h("label",
         h("input", { type: "checkbox", checked: allow.includes(g), on: { change: (ev) => set("allow", ev.target.checked ? [...new Set([...allow, g])] : allow.filter((x) => x !== g)) } }), " " + g)))));
   }

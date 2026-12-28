@@ -35,10 +35,13 @@ export const defaults = Object.freeze({
   workout: Object.freeze({
     difficulty: Object.freeze({
       easy: Object.freeze({ density_scale: 1, same_hand_min_sec: 0.45, any_event_min_sec: 0.30,
+        hook_gap_sec: 0.50, hook_min_sec: 0.36, combo_max: 1, combo_rest_sec: 0.40, duck_buffer_sec: 0.50, duck_rise_sec: 0.30,
         allow: Object.freeze(['straight', 'hook', 'uppercut', 'block', 'step']) }),
       normal: Object.freeze({ density_scale: 1, same_hand_min_sec: 0.30, any_event_min_sec: 0.15,
+        hook_gap_sec: 0.44, hook_min_sec: 0.33, combo_max: 2, combo_rest_sec: 0.40, duck_buffer_sec: 0.50, duck_rise_sec: 0.30,
         allow: Object.freeze(ALL_GROUPS) }),
       hard: Object.freeze({ density_scale: 1, same_hand_min_sec: 0.30, any_event_min_sec: 0.12,
+        hook_gap_sec: 0.33, hook_min_sec: 0.28, combo_max: 3, combo_rest_sec: 0.33, duck_buffer_sec: 0.50, duck_rise_sec: 0.30,
         allow: Object.freeze(ALL_GROUPS) }),
     }),
     lead_in_bars: 2,

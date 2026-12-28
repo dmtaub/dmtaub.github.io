@@ -2,7 +2,7 @@
 // workout, and stretches that stick to one main strike and one extra (a block,
 // steps or ducks), so the player always knows what they are doing. generate.js
 // places the actual gestures.
-import { G, GROUPS, defaultSound, isBlock, isStrike } from './gestures.js';
+import { G, GROUPS, defaultSound, isBlock, isDuck, isStrike } from './gestures.js';
 
 // Share of hook stretches next to straight ones, at equal mix weights.
 const HOOK_SHARE = [0.1, 0.5, 0.5];
@@ -11,6 +11,9 @@ const HOOK_SHARE = [0.1, 0.5, 0.5];
 const STRETCH_BARS = [8, 8, 4];
 const CLOSE_EVERY = [2, 1, 1];
 export const PHRASE_BARS = 4;
+// Of an uppercut that closes a phrase or follows a duck: above the other
+// strikes, so that they make room for it (rules.js makeRoom).
+export const CLOSE_PRIORITY = 4;
 // Opening stages per difficulty: one strike every `bars` bars, or `hits` per
 // bar. Each lasts a third of the ease-in; the last third is ungated.
 const EASE_STAGES = [
@@ -105,15 +108,17 @@ export function planStretches(s, sp, codes, di, level, r, turn) {
 
 /**
  * End the phrases marked `close` on an uppercut: the last strike of the last
- * bar up to beat 4, which the ergonomic rules keep even before a block.
+ * bar up to beat 4, which the ergonomic rules keep even before a block. A bar
+ * with a duck is left alone: an uppercut may already rise out of the duck.
  */
 export function closePhrases(out, from, plan, codes, start, ppq, bpb, resound) {
   const bar = ppq * bpb;
   const last = new Map();
+  const duckBars = new Set(out.slice(from).filter((e) => isDuck(e.gesture)).map((e) => Math.floor((e.tick - start) / bar)));
   for (let i = from; i < out.length; i++) {
     const e = out[i];
     const b = Math.floor((e.tick - start) / bar);
-    if (!isStrike(e.gesture) || e.eased || b % PHRASE_BARS !== PHRASE_BARS - 1 || !plan[b]?.close) continue;
+    if (!isStrike(e.gesture) || e.eased || duckBars.has(b) || b % PHRASE_BARS !== PHRASE_BARS - 1 || !plan[b]?.close) continue;
     if (e.tick - start - b * bar > (bpb - 1) * ppq) continue;
     if (out.some((x) => x.tick === e.tick && !isStrike(x.gesture))) continue;
     if (!(last.get(b)?.tick > e.tick)) last.set(b, e);
@@ -121,6 +126,7 @@ export function closePhrases(out, from, plan, codes, start, ppq, bpb, resound) {
   for (const e of last.values()) {
     const g = G.UPPERCUT_L + (e.gesture & 1);
     e.gesture = codes.has(g) ? g : g ^ 1;
+    e.priority = CLOSE_PRIORITY;
     if (resound) e.sound = defaultSound(e.gesture, e.tick, ppq, bpb);
   }
 }

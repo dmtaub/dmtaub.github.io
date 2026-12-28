@@ -4,22 +4,24 @@
 //
 // How each `gesture_source` places its candidates:
 // - "generated": strikes on the beat grid (up to `subdivision` per beat),
-//   blocks on phrase accents, steps mid-phrase, ducks at phrase ends.
+//   blocks on phrase accents, steps mid-phrase, ducks in a phrase's last bar.
 // - "drums": the same, but a strike needs a hit of the generated drum part on
 //   its slot and takes its tick and sound; kicks and snares win over hats.
 // - "song", "loop:<i>": drum onsets become strikes (crash -> blocks; hats and
 //   rides fill the gaps), thinned per difficulty. A hit takes the onset's own
 //   tick, so it lands on the sound even when the player was off the grid.
 //
+// Every rule about what may follow what, and when, is written down in RULES.md:
+// keep it up to date with this file, pacing.js and rules.js.
+//
 // pacing.js decides what each bar is about and eases the opening in. Rest
 // sections follow `rest_behavior`. The ergonomic rules (rules.js) filter it all.
-import { CRASHES, DIFFICULTIES, DRUM, G, GROUPS, defaultLength, defaultSound, expandGestures, isBlock, isStrike, toCode } from './gestures.js';
+import { CRASHES, DIFFICULTIES, DRUM, G, GROUPS, defaultLength, defaultSound, expandGestures, handOf, isStrike, otherHand, toCode } from './gestures.js';
 import { clampVel } from './midi.js';
-import { PHRASE_BARS, blocksIn, closePhrases, curveScale, easeIn, planStretches } from './pacing.js';
+import { CLOSE_PRIORITY, PHRASE_BARS, blocksIn, closePhrases, curveScale, easeIn, planStretches } from './pacing.js';
 import { sectionParams, workoutParams } from './project.js';
-import { applyRules } from './rules.js';
+import { applyRules, makeRoom } from './rules.js';
 import { rng } from './rng.js';
-import { firstIndex } from './search.js';
 
 // Per difficulty [easy, normal, hard] base rates; mix weights multiply them.
 const RATE = {
@@ -29,6 +31,8 @@ const RATE = {
   block: [0.75, 0.95, 1], blockMid: [0.25, 0.4, 0.5],
   step: [0.95, 0.9, 0.75], duck: [0.6, 0.9, 0.95],
 };
+// Chance that an uppercut rises out of a duck.
+const RISE_CHANCE = 0.6;
 const MAX_SUBDIVISION = [1, 2, 4];
 const ONSET_GRID = [1, 0.5, 0.25];          // beats
 const ONSET_THIN_SEC = [0.5, 0.27, 0.15];
@@ -72,7 +76,8 @@ export function generateDetailed(project, arrangement) {
   const ctx = { tempo: arrangement.tempo, beatsPerBar: arrangement.beatsPerBar };
   const gestures = {}, unmatched = {}, generated = {};
   for (const d of DIFFICULTIES) {
-    const base = applyRules(clearBeforeBlocks(candidates(project, arrangement, d, wp), ctx, wp.difficulty[d]), d, wp, [], ctx);
+    const kept = applyRules(makeRoom(candidates(project, arrangement, d, wp), d, wp, ctx), d, wp, [], ctx);
+    const base = applyRules(dealHands(kept), d, wp, [], ctx);
     generated[d] = base;
     const r = applyEdits(base, project.edits?.[d] || [], arrangement);
     unmatched[d] = r.unmatched;
@@ -127,16 +132,18 @@ export function applyEdits(events, edits, { ppq = 480, beatsPerBar = 4 } = {}) {
   return { events: out, unmatched };
 }
 
-/** Drop strikes too close before a block so the greedy filter keeps the block. */
-function clearBeforeBlocks(cands, ctx, dp) {
-  const gap = dp.same_hand_min_sec;
-  const blocks = cands.filter((c) => isBlock(c.gesture)).map((c) => ctx.tempo.tickToSec(c.tick)).sort((a, b) => a - b);
-  if (!blocks.length) return cands;
-  return cands.filter((c) => {
-    if (!isStrike(c.gesture)) return true;
-    const t = ctx.tempo.tickToSec(c.tick);
-    const next = blocks[firstIndex(blocks, (b) => b > t)];
-    return next === undefined || next - t >= gap + 0.02;
+/**
+ * Hands again, once the rules have thinned the strikes out: without this the
+ * dropped ones leave the same side punching over and over. Each strike switches
+ * hands or stays (`again`) as it did when it was proposed.
+ */
+function dealHands(events) {
+  let last = null;
+  return events.map((e) => {
+    if (!isStrike(e.gesture)) return e;
+    const hand = last === null || e.oneHand ? handOf(e.gesture) : e.again ? last : 1 - last;
+    last = hand;
+    return hand === handOf(e.gesture) ? e : { ...e, gesture: otherHand(e.gesture) }; // the sound is the song's: keep it
   });
 }
 
@@ -190,6 +197,27 @@ function candidates(project, arr, difficulty, wp) {
       return best;
     };
 
+    const sounds = groove || (onsets && gridHits(onsets, ppq / 4));
+    // A duck loads the legs for an uppercut: often the next strike after it, on
+    // the first beat (or half beat, if no drum sounds there) with time to rise.
+    const rise = rng(project.seed ?? 0, id, 'rise', difficulty, si);
+    const riseWithUppercut = (duck, t0) => {
+      const g = strikeCode(G.UPPERCUT_L, 1 - st.hand);
+      if (g === null || rise.random() >= RISE_CHANCE) return;
+      const ready = arr.tempo.tickToSec(duck + ppq) + dp.duck_rise_sec - 1e-6;
+      const slots = [];
+      for (let k = 2; k < bpb * 2; k++) {
+        const tick = t0 + (k * ppq) / 2;
+        const hit = sounds?.get(tick);
+        const at = hit ? hit.n.tick : tick;
+        if ((hit || !sounds) && arr.tempo.tickToSec(at) >= ready) slots.push({ at, hit, off: k % 2 });
+      }
+      const slot = slots.find((x) => !x.off) || slots[0];
+      if (!slot) return;
+      st.hand = g % 2;
+      cand(slot.at, g, slot.hit ? hitSound(slot.hit) : defaultSound(g), PLAIN_MAX, CLOSE_PRIORITY);
+    };
+
     for (let b = 0; b < s.bars; b++) {
       const t0 = start + b * bar;
       const phrase = b % 4;
@@ -227,7 +255,7 @@ function candidates(project, arr, difficulty, wp) {
         }
         continue;
       }
-      // grid sections: blocks on phrase accents; all sections: steps mid-phrase, ducks at phrase ends
+      // grid sections: blocks on phrase accents; all sections: steps mid-phrase, ducks in the last bar
       const { main, block, step: steps, duck } = plan[b];
       if (!onsets && block !== null && phrase === 0 && r.random() < RATE.block[di] * w('block')) {
         cand(t0, block, defaultSound(block), blockVel(BLOCK_VEL), 5);
@@ -239,7 +267,9 @@ function candidates(project, arr, difficulty, wp) {
         cand(t0, block, defaultSound(block), blockVel(ACCENT_VEL), 5);
       }
       if (duck && phrase === 3 && bpb >= 3 && r.random() < Math.min(0.95, RATE.duck[di] * w('duck'))) {
-        cand(onSound(t0 + 2 * ppq), G.DUCK, DRUM.HAT_OPEN, accent === 'none' ? PLAIN_MAX : 96, 4, ppq);
+        const at = onSound(t0);
+        cand(at, G.DUCK, DRUM.HAT_OPEN, accent === 'none' ? PLAIN_MAX : 96, 4, ppq);
+        riseWithUppercut(at, t0);
       }
       if (onsets) continue;
       // strikes on the beat grid
@@ -276,7 +306,14 @@ function candidates(project, arr, difficulty, wp) {
     }
     if (onsets && s.kind !== 'rest') onsetCandidates(onsets, { di, dn, ppq, bpb, r, codes, plan, start, accent, crashSet, pickHand, strikeCode, cand, tempo: arr.tempo, st, ease });
     if (s.kind !== 'rest') closePhrases(out, firstOut, plan, codes, start, ppq, bpb, !onsets && !groove);
+    for (const e of out.slice(firstOut)) if (isStrike(e.gesture)) e.oneHand = !codes.has(otherHand(e.gesture));
   });
+  // for dealHands
+  let last = null;
+  for (const e of out.filter((x) => isStrike(x.gesture)).sort((a, b) => a.tick - b.tick)) {
+    e.again = handOf(e.gesture) === last;
+    last = handOf(e.gesture);
+  }
   return out;
 }
 
