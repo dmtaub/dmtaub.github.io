@@ -14,8 +14,8 @@
 // QH_NO_AUDIO=1 is --no-audio for build and import; it also reaches them through
 // `npm run dev:quest-hiit` and `build:quest-hiit`.
 //
-// Common: --tracks-dir DIR (default quest-hiit/tracks), --drums-dir DIR
-// (default quest-hiit/audio/drums). See studio/README.md.
+// Common: --tracks-dir DIR (default quest-hiit/tracks), --hits-dir DIR
+// (default quest-hiit/audio/hits). See studio/README.md.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,12 +23,13 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildTrack } from './core/build.js';
 import { readChart } from './core/chart_io.js';
-import { DIFFICULTIES, DRUM_SOUNDS } from './core/gestures.js';
+import { DIFFICULTIES } from './core/gestures.js';
 import { parseMidi, writeMidi } from './core/midi.js';
 import { importAudio, isAudioName, isExactAudio, mixRecording } from './core/audio.js';
 import { importLoop, importSong } from './core/importer.js';
 import { audioFile, newProject, newSection, problemText, referencedFiles, validate } from './core/project.js';
-import { SAMPLE_RATE, drumOneShot, renderBacking, renderGestures } from './core/synth.js';
+import { SAMPLE_RATE, renderBacking, renderGestures } from './core/synth.js';
+import { HIT_KINDS, hitSound } from './core/hit_sounds.js';
 import { decodeWav, encodeWav } from './core/wav.js';
 import { fetchGrooves } from './tools/grooves.mjs';
 
@@ -188,9 +189,10 @@ function backing(c, endTick, recording) {
   return mixRecording(decodeAudio(recording), c.backingTracks.length ? renderBacking(c, { endTick }) : null);
 }
 
-function writeDrums(drumsDir) {
+/** The sounds the game plays when a move lands. */
+function writeHits(hitsDir) {
   let n = 0;
-  for (const note of DRUM_SOUNDS) if (writeIfChanged(path.join(drumsDir, `${note}.wav`), encodeWav([drumOneShot(note, SAMPLE_RATE)], SAMPLE_RATE))) n++;
+  for (const kind of HIT_KINDS) if (writeIfChanged(path.join(hitsDir, `${kind}.wav`), encodeWav([hitSound(kind, SAMPLE_RATE)], SAMPLE_RATE))) n++;
   return n;
 }
 
@@ -214,7 +216,7 @@ function cmdBuild(ids, opt, dirs) {
   }
   const ffmpeg = haveFfmpeg();
   if (!ffmpeg) console.log('no ffmpeg with a Vorbis encoder: audio written as .wav (fine for Godot; larger files)');
-  console.log(`drums  ${rel(dirs.drums)}: ${writeDrums(dirs.drums)} written`);
+  console.log(`hits   ${rel(dirs.hits)}: ${writeHits(dirs.hits)} written`);
   for (const { id, folder, project, res } of built) {
     console.log(`audio  ${id}: ${renderTrackAudio(folder, timingOf(res, project), opt.force, ffmpeg)}`);
   }
@@ -337,7 +339,7 @@ function cmdRender(args, opt, dirs) {
   if (!id) throw new Error('usage: render <id>');
   const folder = path.join(dirs.tracks, id);
   const ffmpeg = haveFfmpeg();
-  writeDrums(dirs.drums);
+  writeHits(dirs.hits);
   let timing = null;
   if (fs.existsSync(projectPath(folder))) {
     const { project, res } = build(dirs.tracks, id);
@@ -352,7 +354,7 @@ export function main(argv) {
   const { pos, opt } = parseArgs(rest);
   const dirs = {
     tracks: path.resolve(opt['tracks-dir'] || path.join(QUEST, 'tracks')),
-    drums: path.resolve(opt['drums-dir'] || path.join(QUEST, 'audio', 'drums')),
+    hits: path.resolve(opt['hits-dir'] || path.join(QUEST, 'audio', 'hits')),
   };
   switch (cmd) {
     case 'build': return cmdBuild(pos, opt, dirs);
